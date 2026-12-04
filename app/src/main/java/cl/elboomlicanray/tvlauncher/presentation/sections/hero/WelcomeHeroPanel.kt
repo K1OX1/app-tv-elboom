@@ -82,28 +82,26 @@ fun WelcomeHeroPanel(
         }
     }
 
-    // Formateo de fechas detalladas y comprensibles
+    // Formateo exacto con día de la semana + fecha (ej: "Vie 4 Dic · 15:00 hrs")
     val checkinText = remember(guestStay.checkinDate, guestStay.checkinOfficialTime) {
         val officialTime = guestStay.checkinOfficialTime.ifBlank { "15:00 hrs" }
         val timeClean = if (officialTime.endsWith("hrs", ignoreCase = true)) officialTime else "$officialTime hrs"
-        if (guestStay.isOccupied && guestStay.checkinDate.isNotBlank()) {
-            if (guestStay.checkinDate.equals("hoy", ignoreCase = true)) {
-                "Hoy · $timeClean"
-            } else {
-                "${guestStay.checkinDate} · $timeClean"
-            }
+        val formatted = formatHeroExactDayDate(guestStay.checkinDate)
+        if (formatted.isNotBlank()) {
+            "$formatted · $timeClean"
         } else {
-            "Oficial · Desde las 15:00 hrs"
+            "Desde $timeClean"
         }
     }
 
     val checkoutText = remember(guestStay.checkoutDate, guestStay.checkoutOfficialTime) {
         val officialTime = guestStay.checkoutOfficialTime.ifBlank { "11:00 hrs" }
         val timeClean = if (officialTime.endsWith("hrs", ignoreCase = true)) officialTime else "$officialTime hrs"
-        if (guestStay.isOccupied && guestStay.checkoutDate.isNotBlank() && !guestStay.checkoutDate.contains("Salida", ignoreCase = true)) {
-            "${guestStay.checkoutDate} · $timeClean"
+        val formatted = formatHeroExactDayDate(guestStay.checkoutDate)
+        if (formatted.isNotBlank() && !guestStay.checkoutDate.contains("Salida", ignoreCase = true)) {
+            "$formatted · $timeClean"
         } else {
-            "$timeClean"
+            "Hasta $timeClean"
         }
     }
 
@@ -490,6 +488,13 @@ fun WelcomeHeroPanel(
                                 color = if (isCleanActionFocused) Color(0xFF4ADE80) else Color(0xFF10B981).copy(alpha = 0.70f),
                                 shape = RoundedCornerShape(10.dp)
                             )
+                            .focusable(interactionSource = cleanActionInteractionSource)
+                            .onKeyEvent { keyEvent ->
+                                if (keyEvent.type == KeyEventType.KeyUp && (keyEvent.key == Key.DirectionCenter || keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter)) {
+                                    confirming = true
+                                    true
+                                } else false
+                            }
                             .clickable(
                                 interactionSource = cleanActionInteractionSource,
                                 indication = null,
@@ -600,5 +605,30 @@ fun WelcomeHeroPanel(
                 Spacer(modifier = Modifier.height(4.dp))
             }
         }
+    }
+}
+
+private fun formatHeroExactDayDate(raw: String): String {
+    val clean = raw.trim()
+    if (clean.isBlank()) return ""
+    if (clean.equals("hoy", ignoreCase = true)) return "Hoy"
+    return try {
+        val dateOnly = clean.take(10)
+        val parts = if (dateOnly.contains("-")) dateOnly.split("-") else dateOnly.split("/")
+        if (parts.size == 3) {
+            val (y, m, d) = if (parts[0].length == 4) {
+                Triple(parts[0].toInt(), parts[1].toInt(), parts[2].toInt())
+            } else {
+                Triple(parts[2].toInt(), parts[1].toInt(), parts[0].toInt())
+            }
+            val cal = java.util.Calendar.getInstance().apply { set(y, m - 1, d) }
+            val days = listOf("", "Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb")
+            val months = listOf("", "Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic")
+            val dow = days.getOrElse(cal.get(java.util.Calendar.DAY_OF_WEEK)) { "" }
+            val mon = months.getOrElse(m) { "" }
+            "$dow $d $mon".trim()
+        } else clean
+    } catch (_: Exception) {
+        clean
     }
 }

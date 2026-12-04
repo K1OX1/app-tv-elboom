@@ -255,11 +255,33 @@ class HotelTvRepository @Inject constructor(
         )
 
         val nextGuestObj = json.optJSONObject("nextGuest")
+        val ngOrderId = nextGuestObj?.optString("orderId", "") ?: ""
+        val ngFullName = nextGuestObj?.optString("fullName", "")?.takeIf { it.isNotBlank() }
+            ?: nextGuestObj?.optString("firstName", "")
+            ?: ""
+        val ngFirstName = nextGuestObj?.optString("firstName", "")?.takeIf { it.isNotBlank() }
+            ?: ngFullName.trim().split("\\s+".toRegex()).firstOrNull().orEmpty()
+        val ngCheckin = nextGuestObj?.optString("checkin", "") ?: ""
+        val ngCheckout = nextGuestObj?.optString("checkout", "") ?: ""
+        val ngNights = nextGuestObj?.optInt("nights", 1) ?: 1
+        val ngBookingSource = nextGuestObj?.optString("bookingSource", "Directo Web El Boom")?.takeIf { it.isNotBlank() }
+            ?: "Directo Web El Boom"
+        val ngTotal = nextGuestObj?.optLong("total", 0L) ?: 0L
+        val ngPrepay = nextGuestObj?.optLong("prepay", 0L) ?: 0L
+        val ngBalance = nextGuestObj?.optLong("balance", 0L) ?: 0L
+        val ngIsPaid = if (nextGuestObj != null && nextGuestObj.has("isPaid")) {
+            nextGuestObj.optBoolean("isPaid", false)
+        } else {
+            ngBalance <= 0L && (ngPrepay > 0L || ngTotal > 0L)
+        }
+        val ngBalanceMsg = nextGuestObj?.optString("balanceMessage", "")?.takeIf { it.isNotBlank() }
+            ?: if (ngIsPaid) "Cuenta al día" else if (ngBalance > 0L) "Saldo pendiente" else "Sin abono registrado"
+
         val nextGuestInfo = if (nextGuestObj != null) {
             val ngGuests = nextGuestObj.optJSONObject("guestsCount")
             val ngAdults = ngGuests?.optInt("adults", 2) ?: 2
             val ngChildren = ngGuests?.optInt("children", 0) ?: 0
-            val ngTotal = ngGuests?.optInt("total", ngAdults + ngChildren) ?: (ngAdults + ngChildren)
+            val ngTotalGuests = ngGuests?.optInt("total", ngAdults + ngChildren) ?: (ngAdults + ngChildren)
             NextGuestInfo(
                 peopleLabel = listOfNotNull(
                     ngGuests?.optInt("adults", -1)?.takeIf { it >= 0 }?.let { "$it adultos" },
@@ -267,11 +289,11 @@ class HotelTvRepository @Inject constructor(
                 ).joinToString(" · "),
                 phone = nextGuestObj.optString("phone").takeUnless { it == "null" }.orEmpty(),
                 pets = nextGuestObj.optString("hasPets").toBooleanStrictOrNull(),
-                fullName = nextGuestObj.optString("fullName", ""),
+                fullName = ngFullName,
                 checkinTime = nextGuestObj.optString("checkinTime", "15:00 hrs"),
                 adultsCount = ngAdults,
                 childrenCount = ngChildren,
-                totalGuests = ngTotal,
+                totalGuests = ngTotalGuests,
                 sheetsCount = nextGuestObj.optInt("sheetsCount", cleaningSheets),
                 specialRequests = nextGuestObj.optString("specialRequests", "")
             )
@@ -287,15 +309,15 @@ class HotelTvRepository @Inject constructor(
             isLocallyClean || isLocallyCheckedIn)
 
         // Si hay un próximo huésped asignado para hoy y el alojamiento está limpio o el huésped ya está en cabaña:
-        // ¡Mostrar directamente la pantalla de Bienvenida del Huésped, jamás la ficha de aseo!
+        // ¡Mostrar directamente la pantalla de Bienvenida del Huésped con TODOS los datos reales de su reserva!
         if (nextGuestInfo != null && nextGuestInfo.fullName.isNotBlank() && isAlojamientoLimpio && !isOccupied) {
-            val firstName = nextGuestInfo.fullName.trim().split("\\s+".toRegex()).firstOrNull() ?: "Estimado Huésped"
+            val firstName = ngFirstName.ifBlank { "Estimado Huésped" }
             return GuestStayInfo(
                 isOccupied = true,
                 screenState = ScreenStayState.IN_STAY,
-                title = "¡Bienvenido, $firstName!",
+                title = "¡Bienvenido, ${nextGuestInfo.fullName}!",
                 subtitle = "Alojamientos El Boom · ${nextGuestInfo.fullName}",
-                orderId = "",
+                orderId = ngOrderId,
                 guestFullName = nextGuestInfo.fullName,
                 guestFirstName = firstName,
                 guestPhone = "",
@@ -304,19 +326,19 @@ class HotelTvRepository @Inject constructor(
                 adultsCount = nextGuestInfo.adultsCount,
                 childrenCount = nextGuestInfo.childrenCount,
                 totalGuests = nextGuestInfo.totalGuests,
-                bookingSource = "Directo Web El Boom",
+                bookingSource = ngBookingSource,
                 vehiclePlate = "Estacionamiento techado Cabaña N°${unit.id}",
                 selectedBedsSummary = unit.bedsDescription,
                 specialRequests = nextGuestInfo.specialRequests,
-                checkinDate = "Hoy",
-                checkoutDate = "",
-                nights = 1,
-                stayProgress = "Llegada hoy",
-                totalAmount = 0L,
-                prepaidAmount = 0L,
-                balance = 0L,
-                isPaid = true,
-                balanceMessage = "Cuenta al día",
+                checkinDate = ngCheckin.ifBlank { "Hoy" },
+                checkoutDate = ngCheckout,
+                nights = ngNights,
+                stayProgress = "Llegada hoy · $ngNights noche${if (ngNights > 1) "s" else ""}",
+                totalAmount = ngTotal,
+                prepaidAmount = ngPrepay,
+                balance = ngBalance,
+                isPaid = ngIsPaid,
+                balanceMessage = ngBalanceMsg,
                 isCheckoutDay = false,
                 checkinOfficialTime = nextGuestInfo.checkinTime,
                 checkoutOfficialTime = "11:00 hrs",
@@ -341,6 +363,22 @@ class HotelTvRepository @Inject constructor(
                 screenState = ScreenStayState.CLEANING,
                 title = "Preparación de alojamiento",
                 subtitle = "Preparación y Aseo · ${unit.name}",
+                orderId = ngOrderId,
+                guestFullName = ngFullName,
+                guestFirstName = ngFirstName,
+                adultsCount = nextGuestInfo?.adultsCount ?: 2,
+                childrenCount = nextGuestInfo?.childrenCount ?: 0,
+                totalGuests = nextGuestInfo?.totalGuests ?: 2,
+                bookingSource = ngBookingSource,
+                checkinDate = ngCheckin,
+                checkoutDate = ngCheckout,
+                nights = ngNights,
+                stayProgress = if (ngFullName.isNotBlank()) "Llegada hoy · $ngNights noche${if (ngNights > 1) "s" else ""}" else "En preparación",
+                totalAmount = ngTotal,
+                prepaidAmount = ngPrepay,
+                balance = ngBalance,
+                isPaid = ngIsPaid,
+                balanceMessage = ngBalanceMsg,
                 selectedBedsSummary = unit.bedsDescription,
                 wifiNetwork = wifiNetwork,
                 wifiPassword = wifiPass,
@@ -358,6 +396,22 @@ class HotelTvRepository @Inject constructor(
                 screenState = ScreenStayState.PREPARED,
                 title = "Alojamiento preparado",
                 subtitle = "Listo para recibir a ${nextGuestInfo?.fullName ?: "nuevo huésped"}",
+                orderId = ngOrderId,
+                guestFullName = ngFullName,
+                guestFirstName = ngFirstName,
+                adultsCount = nextGuestInfo?.adultsCount ?: 2,
+                childrenCount = nextGuestInfo?.childrenCount ?: 0,
+                totalGuests = nextGuestInfo?.totalGuests ?: 2,
+                bookingSource = ngBookingSource,
+                checkinDate = ngCheckin,
+                checkoutDate = ngCheckout,
+                nights = ngNights,
+                stayProgress = if (ngFullName.isNotBlank()) "Llegada hoy · $ngNights noche${if (ngNights > 1) "s" else ""}" else "Preparado",
+                totalAmount = ngTotal,
+                prepaidAmount = ngPrepay,
+                balance = ngBalance,
+                isPaid = ngIsPaid,
+                balanceMessage = ngBalanceMsg,
                 wifiNetwork = wifiNetwork,
                 wifiPassword = wifiPass,
                 wifiSpeedText = wifiSpeedText,
