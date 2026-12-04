@@ -43,6 +43,14 @@
 -keepattributes *Annotation*
 -dontwarn com.google.firebase.**
 
+# NewPipeExtractor & Rhino JS (para extracción nativa de streams YouTube -> ExoPlayer)
+-keep class org.schabi.newpipe.** { *; }
+-dontwarn org.schabi.newpipe.**
+-keep class org.mozilla.javascript.** { *; }
+-dontwarn org.mozilla.javascript.**
+-dontwarn org.jsoup.**
+-dontwarn com.grack.nanojson.**
+
 # Jetpack Compose & TV Material
 -keepclassmembers class * {
     @androidx.compose.runtime.Composable *;

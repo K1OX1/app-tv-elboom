@@ -25,9 +25,9 @@ fun createTvPlayer(context: Context, preview: Boolean = false): ExoPlayer {
     val lowMemory = isLowMemoryTv(app)
     val selector = DefaultTrackSelector(app).apply {
         parameters = buildUponParameters()
-            .setMaxVideoSize(if (preview || lowMemory) 854 else 1280, if (preview || lowMemory) 480 else 720)
-            .setMaxVideoFrameRate(30)
-            .setMaxVideoBitrate(if (preview || lowMemory) 1_000_000 else 2_000_000)
+            .setMaxVideoSize(if (preview) 854 else 1920, if (preview) 480 else 1080)
+            .setMaxVideoFrameRate(if (preview) 30 else 60)
+            .setMaxVideoBitrate(if (preview) 1_000_000 else 8_000_000)
             .setPreferredAudioLanguage("spa")
             .build()
     }

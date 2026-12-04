@@ -559,10 +559,17 @@ private fun ReservationOverviewLayout(
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         // =========================================================================
-        // BLOQUE MEDIO-ALTO: FICHA FLOTANTE SOBRE EL PAISAJE (ESTILO GUÍA TURÍSTICA)
+        // BLOQUE MEDIO-ALTO: FICHA EN 2 COLUMNAS (IZQ: CABAÑA, DER: RESERVA EN VIVO)
         // =========================================================================
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(28.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
         Column(
-            modifier = Modifier.widthIn(max = 620.dp),
+            modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // 1. Badges de Categoría y Tinaja en cápsulas refinadas
@@ -735,7 +742,43 @@ private fun ReservationOverviewLayout(
                     )
                 }
 
-                // B. WhatsApp Recepción
+                // B. Ver Fotos
+                val photosInteraction = remember { MutableInteractionSource() }
+                val photosFocused by photosInteraction.collectIsFocusedAsState()
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .graphicsLayer {
+                            val scale = if (photosFocused) 1.04f else 1.0f
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                        .clip(RoundedCornerShape(50))
+                        .background(if (photosFocused) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.12f))
+                        .border(
+                            width = if (photosFocused) 2.5.dp else 1.dp,
+                            color = if (photosFocused) Color.White else Color.White.copy(alpha = 0.28f),
+                            shape = RoundedCornerShape(50)
+                        )
+                        .clickable(interactionSource = photosInteraction, indication = null) {
+                            onNavigateToTab("Fotos")
+                        }
+                        .focusable(interactionSource = photosInteraction)
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = "Ver fotos ($photoCount)",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (photosFocused) Color(0xFF030712) else Color.White,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+
+                // C. WhatsApp Recepción
                 val waInteraction = remember { MutableInteractionSource() }
                 val waFocused by waInteraction.collectIsFocusedAsState()
 
@@ -774,9 +817,96 @@ private fun ReservationOverviewLayout(
                         softWrap = false
                     )
                 }
-
-
             }
+        }
+
+        // COLUMNA DERECHA: TARJETA RESUMEN DE RESERVA Y EQUIPAMIENTO
+        Column(
+            modifier = Modifier
+                .width(310.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xD90A0F1D))
+                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = if (stay.isOccupied) "TU RESERVA ACTIVA" else "RESUMEN DEL ALOJAMIENTO",
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.2.sp,
+                color = Color(0xFF00E5FF)
+            )
+
+            if (stay.isOccupied) {
+                Text(
+                    text = "¡Bienvenido, ${stay.guestFirstName}!",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                val totalG = stay.totalGuests.coerceAtLeast(1)
+                val adG = stay.adultsCount.coerceAtLeast(1)
+                val chG = stay.childrenCount
+                val guestsLabel = "$totalG personas ($adG Ad${if (chG > 0) " · $chG Niñ" else ""})"
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StayDetailRow("Estadía", stay.stayProgress.ifBlank { "${stay.nights} noche(s)" })
+                    StayDetailRow("Ocupantes", guestsLabel)
+                    if (stay.checkinDate.isNotBlank()) {
+                        StayDetailRow("Entrada", formatFriendlyDate(stay.checkinDate).ifBlank { stay.checkinDate })
+                    }
+                    if (stay.checkoutDate.isNotBlank()) {
+                        StayDetailRow("Salida", formatFriendlyDate(stay.checkoutDate).ifBlank { stay.checkoutDate })
+                    }
+                }
+
+                val clpFormatter = remember { java.text.NumberFormat.getIntegerInstance(java.util.Locale("es", "CL")) }
+                val hasPending = !stay.isPaid
+                val statusText = when {
+                    hasPending && stay.balance > 0L -> "$${clpFormatter.format(stay.balance)} CLP pendiente"
+                    hasPending -> stay.balanceMessage.ifBlank { "Pendiente de pago" }
+                    else -> "Cuenta al día ✓"
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (hasPending) Color(0x33F59E0B) else Color(0x3310B981))
+                        .border(
+                            1.dp,
+                            if (hasPending) Color(0xFFF59E0B).copy(alpha = 0.7f) else Color(0xFF10B981).copy(alpha = 0.7f),
+                            RoundedCornerShape(10.dp)
+                        )
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = statusText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (hasPending) Color(0xFFFCD34D) else Color(0xFF6EE7B7)
+                    )
+                }
+            } else {
+                Text(
+                    text = "Alojamiento preparado",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                Text(
+                    text = "Equipado con Wi-Fi Starlink satelital, cocina completa, Smart TV y estacionamiento privado.",
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = Color(0xFFCBD5E1)
+                )
+                StayDetailRow("Wi-Fi", stay.wifiNetwork)
+                StayDetailRow("Clave", stay.wifiPassword)
+            }
+        }
         }
 
         // =========================================================================
@@ -894,7 +1024,7 @@ private fun ReservationOverviewLayout(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    val isPaidClean = stay.isPaid || stay.balance <= 0
+                    val isPaidClean = stay.isPaid
                     val iconColor = if (isPaidClean) Color(0xFF34D399) else Color(0xFFFBBF24)
                     CheckCanvasIcon(color = iconColor, modifier = Modifier.size(16.dp))
                     Column {
@@ -906,7 +1036,11 @@ private fun ReservationOverviewLayout(
                             color = Color(0xFF94A3B8)
                         )
                         Text(
-                            text = if (isPaidClean) "Cuenta al Día · Pagado" else "$${stay.balance.formatNumber()} CLP",
+                            text = when {
+                                isPaidClean -> "Cuenta al Día · Pagado"
+                                stay.balance > 0L -> "$${stay.balance.formatNumber()} CLP"
+                                else -> stay.balanceMessage.ifBlank { "Pendiente" }
+                            },
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = if (isPaidClean) Color(0xFF6EE7B7) else Color(0xFFFBBF24),
@@ -995,9 +1129,28 @@ private fun ReservationOverviewLayout(
     }
 }
 
-/**
- * Visor Adaptativo HD de Fotos con galería y miniaturas.
- */
+@Composable
+private fun StayDetailRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.5.sp,
+            color = Color(0xFF94A3B8)
+        )
+        Text(
+            text = value,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
 @Composable
 private fun FullPhotoGalleryView(
     images: List<String>,
@@ -1375,66 +1528,20 @@ private class VideoEndBridgeStay(private val ready: () -> Unit, private val erro
 @Composable
 internal fun FullScreenVideoOverlay(title: String, videoUrl: String, onClose: () -> Unit) {
     val context = LocalContext.current
-    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    DisposableEffect(owner) {
+    LaunchedEffect(videoUrl) {
         val events = cl.elboomlicanray.tvlauncher.presentation.home.MainActivityEvents
-        events.videoOpen = true
         events.triggerReleaseDecoders()
         try {
             coil.Coil.imageLoader(context).memoryCache?.clear()
         } catch (_: Exception) {}
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) onClose()
-        }
-        owner.lifecycle.addObserver(observer)
-        onDispose {
-            owner.lifecycle.removeObserver(observer)
-            events.videoOpen = false
-            events.notifyUserInteraction()
-        }
+        cl.elboomlicanray.tvlauncher.presentation.playback.VideoPlayerActivity.launch(
+            context = context,
+            title = title,
+            videoUrl = videoUrl
+        )
+        onClose()
     }
-    var attempt by remember(videoUrl) { mutableIntStateOf(0) }
-    key(videoUrl, attempt) {
-        var started by remember { mutableStateOf(false) }
-        var failed by remember { mutableStateOf(false) }
-        LaunchedEffect(started) {
-            if (!started) {
-                kotlinx.coroutines.delay(20_000)
-                if (!started) failed = true
-            }
-        }
-        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-            if (!failed) {
-                VideoSession(title, videoUrl, onClose, { started = true }, { failed = true })
-                if (!started) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        androidx.compose.material3.CircularProgressIndicator(
-                            color = TvTokens.CyanNeon,
-                            strokeWidth = 3.dp,
-                            modifier = Modifier.size(36.dp)
-                        )
-                        Text("$title · Cargando video…", color = Color.White, fontSize = 16.sp)
-                    }
-                }
-            } else {
-                val retryFocus = remember { FocusRequester() }
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Text("No se pudo reproducir $title", color = Color.White, fontSize = 18.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        androidx.tv.material3.Button(onClick = { attempt++ }, modifier = Modifier.focusRequester(retryFocus)) { Text("Reintentar") }
-                        androidx.tv.material3.Button(onClick = onClose) { Text("Volver") }
-                    }
-                }
-                LaunchedEffect(Unit) { retryFocus.requestFocus() }
-            }
-        }
-    }
+    Box(Modifier.fillMaxSize().background(Color.Black))
 }
 
 @OptIn(UnstableApi::class)

@@ -22,8 +22,10 @@ google-services = "4.4.2"
 # ZXing QR Code
 zxing = "3.5.3"
 okhttp = "4.12.0"
+newpipe-extractor = "0.27.1"
 
 [libraries]
+newpipe-extractor = { group = "com.github.teamnewpipe", name = "NewPipeExtractor", version.ref = "newpipe-extractor" }
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebase-bom" }

@@ -89,6 +89,15 @@
 
         </activity>
 
+        <!-- Reproductor de video dedicado en proceso aislado (:video) para liberar 100% de RAM al cerrar -->
+        <activity
+            android:name=".presentation.playback.VideoPlayerActivity"
+            android:process=":video"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode" />
+
         <!-- Servicio de Accesibilidad para Protección y Remapeo de Control Remoto en Modo Kiosco -->
         <service
             android:name=".service.ZappingKioskAccessibilityService"
