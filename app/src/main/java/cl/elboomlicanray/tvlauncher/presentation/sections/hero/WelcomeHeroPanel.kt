@@ -337,8 +337,15 @@ fun WelcomeHeroPanel(
                 val clean = guestStay.cleaningInfo
                 val arrival = guestStay.nextGuestInfo
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val sheets = clean.sheetDetails.ifBlank { clean.sheetTotal?.toString() ?: "Sin informar" }
-                    Text("Sábanas · $sheets", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    val sheets = when {
+                        clean.sheetDetails.isNotBlank() -> clean.sheetDetails
+                        clean.sheetTotal == 0 -> "Trae propias (0 juegos)"
+                        clean.sheetTotal != null && clean.sheetTotal > 0 -> "${clean.sheetTotal} juegos"
+                        else -> ""
+                    }
+                    if (sheets.isNotBlank()) {
+                        Text("Sábanas · $sheets", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
                     arrival?.let {
                         Text(it.fullName, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2)
                         listOf(it.peopleLabel, it.pets?.let { has -> if (has) "Con mascota" else "Sin mascota" }.orEmpty(),
