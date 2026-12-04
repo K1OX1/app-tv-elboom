@@ -194,14 +194,21 @@ data class DayForecast(
     val dateString: String = "",
     val dayOfWeek: String = "LUN",
     val dayNumber: String = "1",
+    val fullDayLabel: String = "",
     val weatherCode: Int = 0,
     val conditionDescription: String = "Despejado",
     val conditionIcon: String = "☀️",
     val maxTempC: Int = 18,
     val minTempC: Int = 8,
+    val feelsLikeMaxC: Int = 18,
+    val humidityPercent: Int = 55,
     val windKmH: Int = 10,
     val rainProbPercent: Int = 0,
-    val precipitationMm: Double = 0.0
+    val precipitationMm: Double = 0.0,
+    val uvIndexMax: Double = 5.0,
+    val sunrise: String = "06:15",
+    val sunset: String = "21:00",
+    val hourlySlots: List<HourlyForecast> = emptyList()
 )
 
 @Immutable

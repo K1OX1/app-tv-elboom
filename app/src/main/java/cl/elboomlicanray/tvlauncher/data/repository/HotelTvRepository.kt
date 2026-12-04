@@ -44,7 +44,7 @@ class HotelTvRepository @Inject constructor(
         private const val TAG = "HotelTvRepository"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private const val OPEN_METEO_URL =
-            "https://api.open-meteo.com/v1/forecast?latitude=-39.4897&longitude=-72.1554&models=gfs_seamless&current=temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code,precipitation,precipitation_probability,cloud_cover&daily=weather_code,temperature_2m_max,temperature_2m_min,wind_speed_10m_max,precipitation_sum,precipitation_probability_max&timezone=America%2FSantiago&forecast_days=7"
+            "https://api.open-meteo.com/v1/forecast?latitude=-39.4897&longitude=-72.1554&models=gfs_seamless&current=temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code,precipitation,precipitation_probability,cloud_cover,relative_humidity_2m&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,wind_speed_10m_max,precipitation_sum,precipitation_probability_max,uv_index_max,sunrise,sunset&timezone=America%2FSantiago&forecast_days=7"
         private const val ACCOMMODATIONS_URL = "https://elboom.cl/api/accommodations"
         private const val TOURIST_GUIDE_URL = "https://elboom.cl/api/tourist-guide"
         private const val PROPERTY_URL = "https://elboom.cl/api/property"
@@ -552,6 +552,7 @@ class HotelTvRepository @Inject constructor(
                     val hourlyPrecip = hourly?.optJSONArray("precipitation")
                     val hourlyProbs = hourly?.optJSONArray("precipitation_probability")
                     val hourlyClouds = hourly?.optJSONArray("cloud_cover")
+                    val hourlyHumidities = hourly?.optJSONArray("relative_humidity_2m")
 
                     // Extraer próximas 6 franjas cada 2 horas desde la hora actual de Licán Ray
                     val currentTimeStr = current.optString("time", "")
@@ -607,33 +608,82 @@ class HotelTvRepository @Inject constructor(
                         val weatherCodes = daily.optJSONArray("weather_code")
                         val maxTemps = daily.optJSONArray("temperature_2m_max")
                         val minTemps = daily.optJSONArray("temperature_2m_min")
+                        val feelsMaxTemps = daily.optJSONArray("apparent_temperature_max")
                         val windSpeeds = daily.optJSONArray("wind_speed_10m_max")
                         val precipSums = daily.optJSONArray("precipitation_sum")
                         val precipProbs = daily.optJSONArray("precipitation_probability_max")
+                        val uvMaxs = daily.optJSONArray("uv_index_max")
+                        val sunrises = daily.optJSONArray("sunrise")
+                        val sunsets = daily.optJSONArray("sunset")
 
                         val count = times?.length() ?: 0
                         val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
                         val dayFormat = java.text.SimpleDateFormat("EEE", java.util.Locale("es", "CL"))
                         val dayNumFormat = java.text.SimpleDateFormat("d", java.util.Locale("es", "CL"))
+                        val fullDateFormat = java.text.SimpleDateFormat("EEEE d 'de' MMMM", java.util.Locale("es", "CL"))
+                        val slotHours = listOf(8, 11, 14, 17, 20, 23)
 
                         for (i in 0 until minOf(count, 7)) {
                             val dateStr = times?.optString(i) ?: ""
                             var dayOfWeek = "DÍA"
                             var dayNumber = "${i + 1}"
+                            var fullDayLabel = dateStr
                             try {
                                 val parsedDate = sdf.parse(dateStr)
                                 if (parsedDate != null) {
                                     dayOfWeek = dayFormat.format(parsedDate).uppercase().replace(".", "")
                                     dayNumber = dayNumFormat.format(parsedDate)
+                                    fullDayLabel = fullDateFormat.format(parsedDate).replaceFirstChar { it.uppercase() }
                                 }
                             } catch (_: Exception) {}
 
                             val rawDailyCode = weatherCodes?.optInt(i, 2) ?: 2
                             val maxT = kotlin.math.round(maxTemps?.optDouble(i, 18.0) ?: 18.0).toInt()
                             val minT = kotlin.math.round(minTemps?.optDouble(i, 8.0) ?: 8.0).toInt()
+                            val feelsMaxT = kotlin.math.round(feelsMaxTemps?.optDouble(i, maxT.toDouble()) ?: maxT.toDouble()).toInt()
                             val windKmh = kotlin.math.round(windSpeeds?.optDouble(i, 8.0) ?: 8.0).toInt()
                             val dailyRainMm = precipSums?.optDouble(i, 0.0) ?: 0.0
                             val dailyRainProb = precipProbs?.optInt(i, 0) ?: 0
+                            val uvMax = uvMaxs?.optDouble(i, 5.0) ?: 5.0
+                            val sunriseStr = sunrises?.optString(i, "")?.takeIf { it.length >= 16 }?.substring(11, 16) ?: "06:15"
+                            val sunsetStr = sunsets?.optString(i, "")?.takeIf { it.length >= 16 }?.substring(11, 16) ?: "21:00"
+
+                            // Extraer 6 franjas horarias reales (08:00, 11:00, 14:00, 17:00, 20:00, 23:00) y humedad media del día
+                            val daySlots = mutableListOf<cl.elboomlicanray.tvlauncher.domain.model.HourlyForecast>()
+                            var humSum = 0
+                            var humCount = 0
+                            if (hourlyTemps != null && hourlyCodes != null) {
+                                for (targetHour in slotHours) {
+                                    val hIdx = i * 24 + targetHour
+                                    if (hIdx < hourlyTemps.length()) {
+                                        val hTemp = kotlin.math.round(hourlyTemps.optDouble(hIdx, maxT.toDouble())).toInt()
+                                        val hRain = hourlyPrecip?.optDouble(hIdx, 0.0) ?: 0.0
+                                        val hCloud = hourlyClouds?.optInt(hIdx, 50) ?: 50
+                                        val rawHCode = hourlyCodes.optInt(hIdx, 2)
+                                        val refinedHCode = if (rawHCode in 51..82 && hRain < 0.25) {
+                                            when {
+                                                hCloud < 25 -> 0
+                                                hCloud < 70 -> 2
+                                                else -> 3
+                                            }
+                                        } else rawHCode
+                                        daySlots.add(
+                                            cl.elboomlicanray.tvlauncher.domain.model.HourlyForecast(
+                                                hourLabel = String.format(java.util.Locale.US, "%02d:00", targetHour),
+                                                tempC = hTemp,
+                                                weatherCode = refinedHCode,
+                                                rainProbPercent = hourlyProbs?.optInt(hIdx, 0) ?: 0
+                                            )
+                                        )
+                                        val hHum = hourlyHumidities?.optInt(hIdx, -1) ?: -1
+                                        if (hHum in 1..100) {
+                                            humSum += hHum
+                                            humCount++
+                                        }
+                                    }
+                                }
+                            }
+                            val dayHumidity = if (humCount > 0) humSum / humCount else humidity
 
                             // Analizar franja diurna 09:00 a 20:00 (12 horas) para el icono representativo real del día
                             val wCode = computeAccurateDaytimeWmoCode(
@@ -650,14 +700,21 @@ class HotelTvRepository @Inject constructor(
                                     dateString = dateStr,
                                     dayOfWeek = if (i == 0) "HOY" else dayOfWeek,
                                     dayNumber = dayNumber,
+                                    fullDayLabel = fullDayLabel,
                                     weatherCode = wCode,
                                     conditionDescription = wDesc,
                                     conditionIcon = wIcon,
                                     maxTempC = maxT,
                                     minTempC = minT,
+                                    feelsLikeMaxC = feelsMaxT,
+                                    humidityPercent = dayHumidity,
                                     windKmH = windKmh,
                                     rainProbPercent = dailyRainProb,
-                                    precipitationMm = dailyRainMm
+                                    precipitationMm = dailyRainMm,
+                                    uvIndexMax = uvMax,
+                                    sunrise = sunriseStr,
+                                    sunset = sunsetStr,
+                                    hourlySlots = daySlots
                                 )
                             )
                         }
