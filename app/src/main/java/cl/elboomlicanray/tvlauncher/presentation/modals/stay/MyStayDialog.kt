@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -17,7 +16,6 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -57,7 +55,6 @@ import cl.elboomlicanray.tvlauncher.domain.model.GuestStayInfo
 import cl.elboomlicanray.tvlauncher.presentation.components.TvIcon
 import cl.elboomlicanray.tvlauncher.presentation.components.qr.QrCodeView
 import cl.elboomlicanray.tvlauncher.presentation.home.ActivityDialog as Dialog
-import cl.elboomlicanray.tvlauncher.presentation.theme.TvTokens
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
@@ -66,30 +63,20 @@ import java.text.NumberFormat
 import java.util.Calendar
 import java.util.Locale
 
-private enum class ReservaTab(val title: String) {
-    OVERVIEW("Mi Reserva"),
-    ROOMS("Camas y Equipamiento")
-}
-
-// Paleta obsidiana cálida neutra (jamás cajas azules planas) sobre fotografía cinematográfica
-private val ObsidianCard = Color(0xCC060910)
-private val ObsidianCell = Color(0x990D121D)
-private val HairlineBorder = Color(0x24FFFFFF)
+private val ObsidianCard = Color(0xD4060910)
+private val HairlineBorder = Color(0x26FFFFFF)
 private val CyanFocus = Color(0xFF00E5FF)
 private val AmberWarm = Color(0xFFF59E0B)
 private val EmeraldOk = Color(0xFF10B981)
 
 /**
- * Sección "Mi Reserva" rediseñada con estética cinematográfica cálida, cero duplicación
- * y galería unificada de Video Tour + Fotos reales en la misma pantalla.
- *
- * Reglas clave:
- * - Jamás muestra monto total ni abonado; solo muestra "Saldo pendiente" si existe saldo > 0.
- *   Si la reserva ya está pagada, no muestra ningún bloque de pago.
- * - Muestra nombre completo del titular, N° reserva, plataforma, día + fecha exacta de check-in
- *   y check-out, ocupantes limpios y Wi-Fi Starlink QR.
- * - Franja inferior unificada de Multimedia (Video Tour + todas las fotos de la cabaña) a 60 FPS;
- *   al seleccionar cualquier foto con OK se abre en visor HD a pantalla completa con ◀ ▶.
+ * Sección "Mi Reserva" unificada en una sola vista cinematográfica limpia (sin pestañas extra):
+ * - Cabecera despejada: MI RESERVA · Cabaña + Recepción + Cerrar.
+ * - Izquierda: presentación de la cabaña + Wi-Fi Starlink QR compacto.
+ * - Derecha: ficha ejecutiva tipo boarding-pass ajustada a su contenido (cero espacios muertos),
+ *   con línea temporal Check-in → Noches → Check-out, nombre completo, N° reserva, plataforma,
+ *   ocupantes y saldo pendiente únicamente si existe (si está pagada, no muestra nada de pago).
+ * - Franja inferior unificada: Video Tour Full HD + todas las fotos reales con visor HD al pulsar OK.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -126,12 +113,10 @@ fun MyStayDialog(
         if (clean.isNotEmpty()) clean else allImages
     }
 
-    var activeTab by remember { mutableStateOf(ReservaTab.OVERVIEW) }
     var isPlayingVideo by remember { mutableStateOf(false) }
     var fullscreenPhotoIndex by remember { mutableStateOf<Int?>(null) }
 
     val videoTileFocus = remember { FocusRequester() }
-    val firstTabFocus = remember { FocusRequester() }
     val entrance = remember { Animatable(0f) }
 
     LaunchedEffect(Unit) {
@@ -139,11 +124,7 @@ fun MyStayDialog(
         delay(60)
         try {
             videoTileFocus.requestFocus()
-        } catch (_: Exception) {
-            try {
-                firstTabFocus.requestFocus()
-            } catch (_: Exception) {}
-        }
+        } catch (_: Exception) {}
     }
 
     LaunchedEffect(isPlayingVideo, fullscreenPhotoIndex) {
@@ -159,7 +140,6 @@ fun MyStayDialog(
         when {
             isPlayingVideo -> isPlayingVideo = false
             fullscreenPhotoIndex != null -> fullscreenPhotoIndex = null
-            activeTab != ReservaTab.OVERVIEW -> activeTab = ReservaTab.OVERVIEW
             else -> onDismiss()
         }
     }
@@ -185,9 +165,9 @@ fun MyStayDialog(
         val leftScrim = remember {
             Brush.horizontalGradient(
                 0.00f to Color(0xF005070C),
-                0.45f to Color(0xC805070C),
-                0.78f to Color(0x8805070C),
-                1.00f to Color(0xB805070C)
+                0.45f to Color(0xC405070C),
+                0.78f to Color(0x8005070C),
+                1.00f to Color(0xAD05070C)
             )
         }
         val bottomScrim = remember {
@@ -238,7 +218,7 @@ fun MyStayDialog(
                 }
 
                 else -> {
-                    // 1. FONDO CINEMATOGRÁFICO CÁLIDO + SCRIMS OBSIDIANA NEUTROS
+                    // 1. FONDO CINEMATOGRÁFICO CÁLIDO + SCRIMS OBSIDIANA
                     AsyncImage(
                         model = bgRequest,
                         fallback = painterResource(R.drawable.bg_stay_cinematic),
@@ -251,16 +231,14 @@ fun MyStayDialog(
                     Box(modifier = Modifier.fillMaxWidth().height(95.dp).align(Alignment.TopCenter).background(topScrim))
                     Box(modifier = Modifier.fillMaxWidth().height(190.dp).align(Alignment.BottomCenter).background(bottomScrim))
 
-                    // 2. INTERFAZ PRINCIPAL (MARGEN ANTI-OVERSCAN 44dp)
+                    // 2. INTERFAZ PRINCIPAL ÚNICA (SIN PESTAÑAS INNECESARIAS)
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 44.dp, vertical = 20.dp),
+                            .padding(horizontal = 46.dp, vertical = 20.dp),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
-                        // -------------------------------------------------------------
-                        // CABECERA ÚNICA LIMPIA (TÍTULO · 2 PESTAÑAS · CONTACTO + CERRAR)
-                        // -------------------------------------------------------------
+                        // CABECERA LIMPIA
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -298,25 +276,7 @@ fun MyStayDialog(
                             }
 
                             Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(ObsidianCard)
-                                    .border(1.dp, HairlineBorder, RoundedCornerShape(50))
-                                    .padding(horizontal = 4.dp, vertical = 3.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                ReservaTab.entries.forEachIndexed { idx, tab ->
-                                    ReservaTabPill(
-                                        label = tab.title,
-                                        selected = activeTab == tab,
-                                        focusRequester = if (idx == 0) firstTabFocus else null,
-                                        onClick = { activeTab = tab }
-                                    )
-                                }
-                            }
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 ReservaPillButton(
@@ -340,36 +300,27 @@ fun MyStayDialog(
                             }
                         }
 
-                        // -------------------------------------------------------------
                         // CONTENIDO PRINCIPAL
-                        // -------------------------------------------------------------
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
-                                .padding(top = 12.dp)
+                                .padding(top = 10.dp)
                         ) {
-                            when (activeTab) {
-                                ReservaTab.OVERVIEW -> ReservaOverviewContent(
-                                    unit = unit,
-                                    stay = stay,
-                                    dynamicCabin = dynamicCabin,
-                                    propertyInfo = propertyInfo,
-                                    galleryPhotos = galleryPhotos,
-                                    videoTileFocus = videoTileFocus,
-                                    onPlayVideo = { isPlayingVideo = true },
-                                    onOpenPhoto = { idx -> fullscreenPhotoIndex = idx },
-                                    onPayBalance = {
-                                        onDismiss()
-                                        onPayBalance()
-                                    }
-                                )
-
-                                ReservaTab.ROOMS -> ReservaRoomsContent(
-                                    unit = unit,
-                                    dynamicCabin = dynamicCabin
-                                )
-                            }
+                            ReservaUnifiedScreen(
+                                unit = unit,
+                                stay = stay,
+                                dynamicCabin = dynamicCabin,
+                                propertyInfo = propertyInfo,
+                                galleryPhotos = galleryPhotos,
+                                videoTileFocus = videoTileFocus,
+                                onPlayVideo = { isPlayingVideo = true },
+                                onOpenPhoto = { idx -> fullscreenPhotoIndex = idx },
+                                onPayBalance = {
+                                    onDismiss()
+                                    onPayBalance()
+                                }
+                            )
                         }
                     }
                 }
@@ -379,7 +330,7 @@ fun MyStayDialog(
 }
 
 @Composable
-private fun ReservaOverviewContent(
+private fun ReservaUnifiedScreen(
     unit: AccommodationUnit,
     stay: GuestStayInfo,
     dynamicCabin: DynamicCabinDetails?,
@@ -399,6 +350,11 @@ private fun ReservaOverviewContent(
         dynamicCabin?.description?.takeIf { it.isNotBlank() }
             ?: "Cabaña totalmente equipada en Licán Ray para $capacity personas con cocina completa, Wi-Fi Starlink y estacionamiento privado."
     }
+    val quietHoursClean = remember(propertyInfo.quietHours) {
+        val raw = propertyInfo.quietHours.trim()
+        val match = Regex("(\\d{1,2}:\\d{2})\\s*(?:a|–|-|hasta)\\s*(\\d{1,2}:\\d{2})", RegexOption.IGNORE_CASE).find(raw)
+        if (match != null) "${match.groupValues[1]} a ${match.groupValues[2]} hrs" else "23:00 a 11:00 hrs"
+    }
 
     val hasBookingDetails = stay.isOccupied || stay.orderId.isNotBlank() || stay.guestFullName.isNotBlank()
     val fullGuestName = remember(stay.guestFullName, stay.guestFirstName) {
@@ -408,7 +364,7 @@ private fun ReservaOverviewContent(
             else -> "Alojamiento disponible"
         }
     }
-    // Regla estricta: mostrar saldo pendiente SOLO si existe saldo > 0 y no está pagado. Si está pagado, NO mostrar nada.
+    // Regla estricta: mostrar saldo pendiente SOLO si existe saldo > 0. Si ya está pagado, NO mostrar nada.
     val showPendingBalance = hasBookingDetails && !stay.isPaid && stay.balance > 0L
     val clpFormatter = remember { NumberFormat.getIntegerInstance(Locale("es", "CL")) }
 
@@ -417,23 +373,23 @@ private fun ReservaOverviewContent(
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         // =====================================================================
-        // FILA SUPERIOR: IZQUIERDA (CABAÑA + WI-FI QR) · DERECHA (FICHA RESERVA)
+        // FILA CENTRAL: IZQUIERDA (CABAÑA + WI-FI QR) · DERECHA (FOLIO RESERVA)
         // =====================================================================
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(22.dp),
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // IZQUIERDA (51%): Identidad de la cabaña + Wi-Fi Starlink QR compacto
+            // IZQUIERDA (49%): Presentación limpia de la cabaña + Wi-Fi Starlink QR
             Column(
                 modifier = Modifier
-                    .weight(0.51f)
-                    .fillMaxHeight(),
-                verticalArrangement = Arrangement.SpaceBetween
+                    .weight(0.49f)
+                    .wrapContentHeight(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -500,7 +456,7 @@ private fun ReservaOverviewContent(
                     )
                 }
 
-                // Tarjeta compacta Wi-Fi Starlink QR + Silencio (cero duplicación)
+                // Tarjeta compacta Wi-Fi Starlink QR + Silencio limpio
                 val qrPayload = remember(stay.wifiNetwork, stay.wifiPassword) {
                     "WIFI:T:WPA;S:${stay.wifiNetwork};P:${stay.wifiPassword};;"
                 }
@@ -516,13 +472,13 @@ private fun ReservaOverviewContent(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(58.dp)
+                            .size(56.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(Color.White)
                             .padding(3.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        QrCodeView(content = qrPayload, modifier = Modifier.size(52.dp))
+                        QrCodeView(content = qrPayload, modifier = Modifier.size(50.dp))
                     }
                     Column(
                         modifier = Modifier.weight(1f),
@@ -544,108 +500,202 @@ private fun ReservaOverviewContent(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Silencio nocturno: ${propertyInfo.quietHours.ifBlank { "23:00 a 11:00 hrs" }}",
+                            text = "Silencio nocturno: $quietHoursClean",
                             fontSize = 10.5.sp,
                             color = Color(0xFF94A3B8),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            maxLines = 1
                         )
                     }
                 }
             }
 
-            // DERECHA (49%): FICHA DE RESERVA EN CRISTAL OBSIDIANA (SIN TOTAL, SOLO SALDO SI EXISTE)
+            // DERECHA (51%): FOLIO EJECUTIVO TIPO BOARDING-PASS (COMPACTO, CERO HUECOS MUERTOS)
             val cardShape = remember { RoundedCornerShape(18.dp) }
+            val checkinDayDate = remember(stay.checkinDate) { formatExactDayDate(stay.checkinDate).ifBlank { "Hoy" } }
+            val checkoutDayDate = remember(stay.checkoutDate) { formatExactDayDate(stay.checkoutDate).ifBlank { "Salida" } }
+            val checkinTime = stay.checkinOfficialTime.ifBlank { "15:00 hrs" }
+            val checkoutTime = stay.checkoutOfficialTime.ifBlank { "11:00 hrs" }
+            val nightsCount = stay.nights.coerceAtLeast(1)
+            val occupantsLabel = remember(stay.totalGuests, stay.adultsCount, stay.childrenCount) {
+                val t = stay.totalGuests.coerceAtLeast(1)
+                val a = stay.adultsCount.coerceAtLeast(1)
+                val c = stay.childrenCount.coerceAtLeast(0)
+                when {
+                    c > 0 && a + c == t -> "$t pers ($a Ad · $c Niñ)"
+                    c > 0 -> "$t pers ($c Niñ)"
+                    else -> "$t persona${if (t > 1) "s" else ""}"
+                }
+            }
+
             Column(
                 modifier = Modifier
-                    .weight(0.49f)
-                    .fillMaxHeight()
+                    .weight(0.51f)
+                    .wrapContentHeight()
                     .clip(cardShape)
                     .background(ObsidianCard)
                     .border(1.dp, HairlineBorder, cardShape)
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                // 1. Encabezado del folio: Titular + insignia de estado
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = if (hasBookingDetails) "TU RESERVA ACTIVA" else "ALOJAMIENTO DISPONIBLE",
-                            fontSize = 9.5.sp,
+                            text = if (hasBookingDetails) "RESERVA CONFIRMADA" else "ALOJAMIENTO DISPONIBLE",
+                            fontSize = 9.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 1.3.sp,
+                            letterSpacing = 1.4.sp,
                             color = CyanFocus
                         )
-                        if (hasBookingDetails && stay.orderId.isNotBlank()) {
+                        Text(
+                            text = fullGuestName,
+                            fontSize = if (fullGuestName.length > 26) 17.5.sp else 20.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color.White,
+                            maxLines = 2,
+                            lineHeight = 22.sp,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (hasBookingDetails) {
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (stay.isCheckoutDay) Color(0x2BF59E0B) else Color(0x2610B981))
+                                .border(
+                                    1.dp,
+                                    if (stay.isCheckoutDay) AmberWarm.copy(alpha = 0.65f) else EmeraldOk.copy(alpha = 0.55f),
+                                    RoundedCornerShape(50)
+                                )
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
                             Text(
-                                text = "#${stay.orderId} · ${stay.bookingSource.ifBlank { "Directo" }}",
-                                fontSize = 10.5.sp,
+                                text = if (stay.isCheckoutDay) "Salida hoy" else "✓ Activa",
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFFCBD5E1),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                color = if (stay.isCheckoutDay) Color(0xFFFCD34D) else Color(0xFF6EE7B7)
                             )
                         }
                     }
+                }
 
-                    // Nombre completo del titular
-                    Text(
-                        text = fullGuestName,
-                        fontSize = if (fullGuestName.length > 26) 17.5.sp else 20.sp,
-                        fontWeight = FontWeight.Black,
-                        color = Color.White,
-                        maxLines = 2,
-                        lineHeight = 22.sp,
-                        overflow = TextOverflow.Ellipsis
+                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.10f)))
+
+                // 2. Línea temporal visual: CHECK-IN ─── N noches ───▶ CHECK-OUT
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = "CHECK-IN",
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.sp,
+                            color = CyanFocus
+                        )
+                        Text(
+                            text = checkinDayDate,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color.White
+                        )
+                        Text(
+                            text = checkinTime,
+                            fontSize = 11.sp,
+                            color = Color(0xFF94A3B8)
+                        )
+                    }
+
+                    // Conector central de noches
+                    Row(
+                        modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(modifier = Modifier.weight(1f).height(1.dp).background(Color.White.copy(alpha = 0.20f)))
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 6.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(50))
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "$nightsCount noche${if (nightsCount > 1) "s" else ""}",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFE2E8F0)
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f).height(1.dp).background(Color.White.copy(alpha = 0.20f)))
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Text(
+                            text = "CHECK-OUT",
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.sp,
+                            color = AmberWarm
+                        )
+                        Text(
+                            text = checkoutDayDate,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color.White
+                        )
+                        Text(
+                            text = checkoutTime,
+                            fontSize = 11.sp,
+                            color = Color(0xFF94A3B8)
+                        )
+                    }
+                }
+
+                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.10f)))
+
+                // 3. Fila limpia de 3 columnas: N° Reserva · Plataforma · Ocupantes
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FolioMetaColumn(
+                        label = "N° RESERVA",
+                        value = stay.orderId.trim().takeIf { it.isNotBlank() }?.let { "#$it" } ?: "—",
+                        modifier = Modifier.weight(1.05f)
+                    )
+                    Box(modifier = Modifier.width(1.dp).height(24.dp).background(Color.White.copy(alpha = 0.12f)))
+                    Spacer(modifier = Modifier.width(12.dp))
+                    FolioMetaColumn(
+                        label = "PLATAFORMA",
+                        value = stay.bookingSource.ifBlank { "Directo" },
+                        modifier = Modifier.weight(1.1f)
+                    )
+                    Box(modifier = Modifier.width(1.dp).height(24.dp).background(Color.White.copy(alpha = 0.12f)))
+                    Spacer(modifier = Modifier.width(12.dp))
+                    FolioMetaColumn(
+                        label = "OCUPANTES",
+                        value = occupantsLabel,
+                        modifier = Modifier.weight(0.95f)
                     )
                 }
 
-                // Grid 2x2 de fechas exactas (Día + Fecha + Hora), estadía y ocupantes
-                val checkinLabel = remember(stay.checkinDate, stay.checkinOfficialTime) {
-                    val d = formatExactDayDate(stay.checkinDate)
-                    val t = stay.checkinOfficialTime.ifBlank { "15:00 hrs" }
-                    if (d.isNotBlank()) "$d · $t" else "Desde $t"
-                }
-                val checkoutLabel = remember(stay.checkoutDate, stay.checkoutOfficialTime) {
-                    val d = formatExactDayDate(stay.checkoutDate)
-                    val t = stay.checkoutOfficialTime.ifBlank { "11:00 hrs" }
-                    if (d.isNotBlank()) "$d · $t" else "Hasta $t"
-                }
-                val occupantsLabel = remember(stay.totalGuests, stay.adultsCount, stay.childrenCount) {
-                    val t = stay.totalGuests.coerceAtLeast(1)
-                    val a = stay.adultsCount.coerceAtLeast(1)
-                    val c = stay.childrenCount.coerceAtLeast(0)
-                    when {
-                        c > 0 && a + c == t -> "$t pers ($a Ad · $c Niñ)"
-                        c > 0 -> "$t personas ($c Niñ)"
-                        else -> "$t persona${if (t > 1) "s" else ""}"
-                    }
-                }
-                val nightsLabel = remember(stay.nights, stay.stayProgress, hasBookingDetails) {
-                    if (!hasBookingDetails) "Listo para check-in"
-                    else {
-                        val n = stay.nights.coerceAtLeast(1)
-                        val p = stay.stayProgress.trim()
-                        if (p.contains("Noche", true) || p.contains("salida", true)) p
-                        else "$n noche${if (n > 1) "s" else ""}"
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ObsidianDataCell("CHECK-IN", checkinLabel, CyanFocus, Modifier.weight(1f))
-                        ObsidianDataCell("CHECK-OUT", checkoutLabel, AmberWarm, Modifier.weight(1f))
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ObsidianDataCell("ESTADÍA", nightsLabel, Color.White, Modifier.weight(1f))
-                        ObsidianDataCell("OCUPANTES", occupantsLabel, Color.White, Modifier.weight(1f))
-                    }
-                }
-
-                // Saldo pendiente: SOLO visible si existe saldo > 0. Si ya está pagado, NO se muestra nada.
+                // 4. Saldo pendiente SOLO si existe saldo > 0 (si está pagada, no se muestra nada)
                 if (showPendingBalance) {
                     val payInteraction = remember { MutableInteractionSource() }
                     val payFocused by payInteraction.collectIsFocusedAsState()
@@ -670,7 +720,7 @@ private fun ReservaOverviewContent(
                             )
                             .clickable(interactionSource = payInteraction, indication = null, onClick = onPayBalance)
                             .focusable(interactionSource = payInteraction)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(horizontal = 13.dp, vertical = 9.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -693,10 +743,10 @@ private fun ReservaOverviewContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         // =====================================================================
-        // FRANJA INFERIOR UNIFICADA: VIDEO TOUR + FOTOS REALES EN LA MISMA SECCIÓN
+        // FRANJA INFERIOR UNIFICADA: VIDEO TOUR + FOTOS REALES (60 FPS)
         // =====================================================================
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
@@ -728,17 +778,14 @@ private fun ReservaOverviewContent(
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Elemento 0: Tarjeta destacada de VIDEO TOUR
                 item(key = "video_tour_card", contentType = "media_video") {
                     UnifiedVideoTourTile(
-                        previewImageUrl = galleryPhotos.firstOrNull(),
                         cabinName = cabinName,
                         focusRequester = videoTileFocus,
                         onClick = onPlayVideo
                     )
                 }
 
-                // Elementos 1..N: Todas las fotos reales de la cabaña
                 itemsIndexed(
                     items = galleryPhotos,
                     key = { idx, url -> "photo-$idx-$url" },
@@ -757,8 +804,29 @@ private fun ReservaOverviewContent(
 }
 
 @Composable
+private fun FolioMetaColumn(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            fontSize = 8.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.8.sp,
+            color = Color(0xFF94A3B8),
+            maxLines = 1
+        )
+        Text(
+            text = value,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
 private fun UnifiedVideoTourTile(
-    previewImageUrl: String?,
     cabinName: String,
     focusRequester: FocusRequester,
     onClick: () -> Unit
@@ -779,9 +847,9 @@ private fun UnifiedVideoTourTile(
         label = "video_tile_lift"
     )
     val shape = remember { RoundedCornerShape(12.dp) }
-    val req = remember(previewImageUrl) {
+    val req = remember(context) {
         ImageRequest.Builder(context)
-            .data(previewImageUrl ?: R.drawable.bg_stay_cinematic)
+            .data(R.drawable.bg_stay_cinematic)
             .size(320, 180)
             .precision(Precision.INEXACT)
             .bitmapConfig(Bitmap.Config.RGB_565)
@@ -820,10 +888,9 @@ private fun UnifiedVideoTourTile(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(if (isFocused) Color(0x70050A14) else Color(0x8C050A14))
+                .background(if (isFocused) Color(0x55050A14) else Color(0x78050A14))
         )
 
-        // Botón central Play
         Box(
             modifier = Modifier
                 .size(38.dp)
@@ -840,7 +907,6 @@ private fun UnifiedVideoTourTile(
             )
         }
 
-        // Etiqueta inferior
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1050,236 +1116,6 @@ private fun FullscreenPhotoLightbox(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun ReservaRoomsContent(
-    unit: AccommodationUnit,
-    dynamicCabin: DynamicCabinDetails?
-) {
-    val cardShape = remember { RoundedCornerShape(18.dp) }
-    val bedrooms = dynamicCabin?.bedrooms ?: emptyList()
-    val amenities = dynamicCabin?.amenities?.takeIf { it.isNotEmpty() } ?: unit.amenities
-
-    Row(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(bottom = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(1.05f)
-                .fillMaxHeight()
-                .clip(cardShape)
-                .background(ObsidianCard)
-                .border(1.dp, HairlineBorder, cardShape)
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = "DISTRIBUCIÓN DE DORMITORIOS",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 1.3.sp,
-                color = CyanFocus
-            )
-            if (bedrooms.isNotEmpty()) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    itemsIndexed(bedrooms) { idx, rm ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(ObsidianCell)
-                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0x2B00E5FF)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("${idx + 1}", fontSize = 12.sp, fontWeight = FontWeight.Black, color = CyanFocus)
-                            }
-                            Column {
-                                Text(rm.name, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
-                                Text(
-                                    rm.bedsDescription.ifBlank { "Camas equipadas" },
-                                    fontSize = 11.5.sp,
-                                    color = Color(0xFFCBD5E1),
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            } else {
-                Text(
-                    text = dynamicCabin?.bedsSummary?.ifBlank { unit.bedsDescription } ?: unit.bedsDescription,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    color = Color.White
-                )
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .weight(0.95f)
-                .fillMaxHeight()
-                .clip(cardShape)
-                .background(ObsidianCard)
-                .border(1.dp, HairlineBorder, cardShape)
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = "EQUIPAMIENTO INCLUIDO",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 1.3.sp,
-                color = AmberWarm
-            )
-            val rows = remember(amenities) { amenities.chunked(2) }
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(rows.size) { rowIdx ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        rows[rowIdx].forEach { amen ->
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(ObsidianCell)
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text("✓", fontSize = 11.5.sp, fontWeight = FontWeight.Black, color = EmeraldOk)
-                                Text(
-                                    text = amen,
-                                    fontSize = 11.5.sp,
-                                    color = Color.White,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    lineHeight = 14.sp
-                                )
-                            }
-                        }
-                        if (rows[rowIdx].size == 1) Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ObsidianDataCell(
-    label: String,
-    value: String,
-    labelAccent: Color,
-    modifier: Modifier = Modifier
-) {
-    val shape = remember { RoundedCornerShape(10.dp) }
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .background(ObsidianCell)
-            .border(1.dp, Color.White.copy(alpha = 0.08f), shape)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Text(
-            text = label,
-            fontSize = 8.5.sp,
-            fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 0.8.sp,
-            color = labelAccent,
-            maxLines = 1
-        )
-        Text(
-            text = value,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun ReservaTabPill(
-    label: String,
-    selected: Boolean,
-    focusRequester: FocusRequester?,
-    onClick: () -> Unit
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val isFocused by interaction.collectIsFocusedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isFocused) 1.05f else 1.0f,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 440f),
-        label = "reserva_tab_scale"
-    )
-    val bg by animateColorAsState(
-        targetValue = when {
-            isFocused -> CyanFocus
-            selected -> Color(0x2E00E5FF)
-            else -> Color.Transparent
-        },
-        animationSpec = tween(140),
-        label = "reserva_tab_bg"
-    )
-    val shape = remember { RoundedCornerShape(50) }
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(shape)
-            .background(bg)
-            .border(
-                width = if (selected && !isFocused) 1.dp else 0.dp,
-                color = if (selected && !isFocused) CyanFocus.copy(alpha = 0.55f) else Color.Transparent,
-                shape = shape
-            )
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .focusable(interactionSource = interaction)
-            .padding(horizontal = 14.dp, vertical = 6.dp)
-    ) {
-        Text(
-            text = label,
-            fontSize = 11.5.sp,
-            fontWeight = if (isFocused || selected) FontWeight.ExtraBold else FontWeight.Medium,
-            color = when {
-                isFocused -> Color(0xFF030712)
-                selected -> CyanFocus
-                else -> Color(0xFFCBD5E1)
-            },
-            maxLines = 1,
-            softWrap = false
-        )
     }
 }
 
