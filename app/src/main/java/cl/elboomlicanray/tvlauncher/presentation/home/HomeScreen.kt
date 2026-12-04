@@ -130,16 +130,23 @@ fun HomeScreen(
         }
     }
 
-    // 1. Verificación inmediata al arrancar, reintento rápido a los 8s (reconexión Wi-Fi tras despertar TV Box)
-    //    y verificación continua cada 45 segundos
+    // 1. Verificación inmediata al arrancar, reintento rápido a los 6s (reconexión Wi-Fi)
+    //    y verificación continua cada 25 segundos para detectar nuevas versiones en < 30s
     LaunchedEffect(Unit) {
         performUpdateCheck()
-        kotlinx.coroutines.delay(8_000L)
+        kotlinx.coroutines.delay(6_000L)
         if (availableUpdate == null) {
             performUpdateCheck()
         }
         while (isActive) {
-            kotlinx.coroutines.delay(45_000L)
+            kotlinx.coroutines.delay(25_000L)
+            performUpdateCheck()
+        }
+    }
+
+    // 1c. Al cerrar cualquier modal y volver al inicio, verificar si hay nueva versión
+    LaunchedEffect(activeModal) {
+        if (activeModal == "none" && availableUpdate == null) {
             performUpdateCheck()
         }
     }

@@ -395,8 +395,13 @@ fun WelcomeHeroPanel(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(text = "Ocupantes", color = TvTokens.TextSlate, fontSize = 11.sp)
                         }
+                        val occLabel = when {
+                            chP > 0 && adP + chP == totalP -> "$totalP personas ($adP Ad · $chP Niñ)"
+                            chP > 0 -> "$totalP personas ($chP Niñ)"
+                            else -> "$totalP persona${if (totalP > 1) "s" else ""}"
+                        }
                         Text(
-                            text = "$totalP personas ($adP Ad${if (chP > 0) " · $chP Niñ" else ""})",
+                            text = occLabel,
                             color = Color.White,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold

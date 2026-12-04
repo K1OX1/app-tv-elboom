@@ -22,9 +22,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -45,6 +49,13 @@ fun OtaUpdateDialog(
     onConfirmUpdate: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val confirmFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(updateInfo.versionCode) {
+        try {
+            confirmFocusRequester.requestFocus()
+        } catch (_: Exception) {}
+    }
+
     Dialog(onDismissRequest = onDismiss) {
         Box(
             modifier = Modifier
@@ -145,6 +156,7 @@ fun OtaUpdateDialog(
 
                         Button(
                             onClick = onConfirmUpdate,
+                            modifier = Modifier.focusRequester(confirmFocusRequester),
                             colors = ButtonDefaults.colors(
                                 containerColor = TvTokens.CyanNeon.copy(alpha = 0.22f),
                                 focusedContainerColor = TvTokens.CyanNeon,
