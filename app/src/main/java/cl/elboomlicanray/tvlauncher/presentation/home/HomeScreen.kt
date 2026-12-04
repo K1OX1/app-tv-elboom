@@ -130,11 +130,24 @@ fun HomeScreen(
         }
     }
 
-    // 1. Verificación inmediata al arrancar y periódica continua (cada 3 minutos)
+    // 1. Verificación inmediata al arrancar, reintento rápido a los 8s (reconexión Wi-Fi tras despertar TV Box)
+    //    y verificación continua cada 45 segundos
     LaunchedEffect(Unit) {
-        while (isActive) {
+        performUpdateCheck()
+        kotlinx.coroutines.delay(8_000L)
+        if (availableUpdate == null) {
             performUpdateCheck()
-            kotlinx.coroutines.delay(180_000L)
+        }
+        while (isActive) {
+            kotlinx.coroutines.delay(45_000L)
+            performUpdateCheck()
+        }
+    }
+
+    // 1b. Verificación automática apenas se restablezca la conexión a elboom.cl (ideal al encender el TV Box)
+    LaunchedEffect(uiState.connectionStatus.state) {
+        if (uiState.connectionStatus.state == TvConnectionState.CONNECTED) {
+            performUpdateCheck()
         }
     }
 
@@ -146,6 +159,11 @@ fun HomeScreen(
                 coroutineScope.launch {
                     viewModel.verifyConnectionAndRefresh()
                     performUpdateCheck()
+                    // Reintento tras 5s por si el Wi-Fi del TV Box estaba reconectando al encender pantalla
+                    kotlinx.coroutines.delay(5_000L)
+                    if (availableUpdate == null) {
+                        performUpdateCheck()
+                    }
                 }
             }
         }
@@ -367,6 +385,7 @@ fun HomeScreen(
                 dynamicCabin = uiState.currentCabinDetails,
                 propertyInfo = uiState.propertyInfo,
                 selectedLanguage = currentLanguage,
+                onPayBalance = { activeModal = "payment" },
                 onDismiss = { activeModal = "none" }
             )
             "weather" -> WeatherWeeklyForecastDialog(

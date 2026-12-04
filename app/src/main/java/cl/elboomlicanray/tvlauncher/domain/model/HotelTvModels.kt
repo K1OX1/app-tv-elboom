@@ -182,6 +182,14 @@ data class GuestStayInfo(
 )
 
 @Immutable
+data class HourlyForecast(
+    val hourLabel: String = "14:00",
+    val tempC: Int = 18,
+    val weatherCode: Int = 2,
+    val rainProbPercent: Int = 0
+)
+
+@Immutable
 data class DayForecast(
     val dateString: String = "",
     val dayOfWeek: String = "LUN",
@@ -191,14 +199,22 @@ data class DayForecast(
     val conditionIcon: String = "☀️",
     val maxTempC: Int = 18,
     val minTempC: Int = 8,
-    val windKmH: Int = 10
+    val windKmH: Int = 10,
+    val rainProbPercent: Int = 0,
+    val precipitationMm: Double = 0.0
 )
 
 @Immutable
 data class WeatherInfo(
     val temperatureC: Double = 18.0,
+    val feelsLikeC: Double = 18.0,
+    val humidityPercent: Int = 55,
+    val windKmH: Int = 8,
+    val rainProbPercent: Int = 10,
     val conditionDescription: String = "Lican Ray",
     val conditionIcon: String = "☀️",
     val isDay: Boolean = true,
+    val weatherCode: Int = 2,
+    val hourlyForecast: List<HourlyForecast> = emptyList(),
     val weeklyForecast: List<DayForecast> = emptyList()
 )

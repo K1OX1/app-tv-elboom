@@ -47,8 +47,8 @@ object QuickAccessConfig {
         ),
         QuickAccessItem(
             id = "stay",
-            title = "Mi Alojamiento",
-            subtitle = "Fotos HD, tour y reserva",
+            title = "Mi Reserva",
+            subtitle = "Detalle, fotos, tour y Wi-Fi",
             iconKey = "home",
             actionType = QuickAccessAction.OPEN_STAY_MODAL
         ),

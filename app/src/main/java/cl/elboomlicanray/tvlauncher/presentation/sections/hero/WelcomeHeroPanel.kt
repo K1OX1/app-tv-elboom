@@ -73,19 +73,12 @@ fun WelcomeHeroPanel(
 ) {
     val strings = remember(selectedLanguage) { AppStringsCatalog.get(selectedLanguage) }
 
-    // Nombre completo y elegante del huésped (ej: "Edoaurt Williams Galvez")
+        // Nombre completo del huésped (sin cortar apellidos; la tipografía se ajusta automáticamente)
     val guestDisplayName = remember(guestStay.guestFullName, guestStay.guestFirstName) {
-        if (guestStay.guestFullName.isNotBlank()) {
-            val parts = guestStay.guestFullName.trim().split(Regex("\\s+"))
-            if (parts.size >= 4) {
-                "${parts[0]} ${parts[1]} ${parts[2]}"
-            } else {
-                guestStay.guestFullName.trim()
-            }
-        } else if (guestStay.guestFirstName.isNotBlank()) {
-            guestStay.guestFirstName
-        } else {
-            strings.guestFallback
+        when {
+            guestStay.guestFullName.isNotBlank() -> guestStay.guestFullName.trim()
+            guestStay.guestFirstName.isNotBlank() -> guestStay.guestFirstName.trim()
+            else -> strings.guestFallback
         }
     }
 

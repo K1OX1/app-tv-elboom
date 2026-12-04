@@ -32,26 +32,24 @@ object OtaUpdateManager {
 
     private const val TAG = "OtaUpdateManager"
 
-    // URLs oficiales en elboom.cl para comprobación de versiones OTA
+    // URL principal oficial en elboom.cl (respuesta inmediata desde GitHub Releases)
+    // y respaldos secundarios solo si el servidor principal no responde.
     val UPDATE_METADATA_URLS = listOf(
-        "https://elboom.cl/tv/version.json",
         "https://elboom.cl/api/tv/update",
-        "https://extendsclass.com/api/json-storage/bin/fbdcfbb",
-        "https://files.catbox.moe/3xiad6.json"
+        "https://elboom.cl/tv/version.json"
     )
 
     private const val DEFAULT_USER_AGENT = "Mozilla/5.0 (Linux; Android 10; TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 BoomLauncher/1.0"
 
     suspend fun checkUpdate(context: Context, currentVersionCode: Long): UpdateInfo? = withContext(Dispatchers.IO) {
-        var bestUpdate: UpdateInfo? = null
-        var maxVersionCode = currentVersionCode
-
-        for (metadataUrl in UPDATE_METADATA_URLS) {
+        for (baseUrl in UPDATE_METADATA_URLS) {
+            var connection: HttpURLConnection? = null
             try {
-                val url = URL(metadataUrl)
-                val connection = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 10000
-                    readTimeout = 10000
+                val sep = if (baseUrl.contains("?")) "&" else "?"
+                val url = URL("$baseUrl${sep}t=${System.currentTimeMillis()}")
+                connection = (url.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 6000
                     requestMethod = "GET"
                     instanceFollowRedirects = true
                     useCaches = false
@@ -69,25 +67,30 @@ object OtaUpdateManager {
                     val apkUrl = json.optString("apkUrl", "").ifBlank { json.optString("downloadUrl", "") }
                     val sha256 = json.optString("sha256", "").takeIf { it.isNotBlank() }
 
-                    if (remoteVersionCode > maxVersionCode && apkUrl.isNotBlank()) {
-                        Log.i(TAG, "¡Actualización encontrada en $metadataUrl! Remota: $remoteVersionCode, Actual: $currentVersionCode")
-                        maxVersionCode = remoteVersionCode.toLong()
-                        bestUpdate = UpdateInfo(
-                            versionCode = remoteVersionCode,
-                            versionName = json.optString("versionName", ""),
-                            apkUrl = apkUrl,
-                            changelog = json.optString("changelog", "").ifBlank {
-                                json.optString("releaseNotes", "Mejoras de rendimiento y estabilidad.")
-                            },
-                            sha256 = sha256
-                        )
+                    if (remoteVersionCode > 0) {
+                        if (remoteVersionCode > currentVersionCode && apkUrl.isNotBlank()) {
+                            Log.i(TAG, "¡Actualización encontrada en $baseUrl! Remota: $remoteVersionCode, Actual: $currentVersionCode")
+                            return@withContext UpdateInfo(
+                                versionCode = remoteVersionCode,
+                                versionName = json.optString("versionName", ""),
+                                apkUrl = apkUrl,
+                                changelog = json.optString("changelog", "").ifBlank {
+                                    json.optString("releaseNotes", "Mejoras de rendimiento y estabilidad.")
+                                },
+                                sha256 = sha256
+                            )
+                        }
+                        // El servidor oficial respondió con versión vigente; no perder tiempo en respaldos
+                        return@withContext null
                     }
                 }
             } catch (e: Exception) {
-                Log.d(TAG, "Error verificando en $metadataUrl: ${e.message}")
+                Log.d(TAG, "Error verificando en $baseUrl: ${e.message}")
+            } finally {
+                try { connection?.disconnect() } catch (_: Exception) {}
             }
         }
-        bestUpdate
+        null
     }
 
     suspend fun downloadAndInstallApk(
