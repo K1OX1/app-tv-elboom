@@ -14,15 +14,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,24 +50,45 @@ fun PrimaryShortcutCard(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
-    // 1. Escala elástica sobria Apple TV (1.055x) solo al interactuar
+    // 1. Escala y levitación GPU pura (sin recalcular sombras dinámicas por frame)
     val cardScale by animateFloatAsState(
-        targetValue = if (isFocused) 1.035f else 1.0f,
+        targetValue = if (isFocused) 1.045f else 1.0f,
         animationSpec = spring(
-            dampingRatio = 0.9f,
-            stiffness = 380f
+            dampingRatio = 0.85f,
+            stiffness = 420f
         ),
         label = "card_scale"
     )
 
-    // 2. Elevación y sombra difusa
-    val cardElevation by animateFloatAsState(
-        targetValue = if (isFocused) 8f else 0f,
+    val liftPx = with(LocalDensity.current) { (-3.5).dp.toPx() }
+    val cardTranslationY by animateFloatAsState(
+        targetValue = if (isFocused) liftPx else 0f,
         animationSpec = spring(
-            dampingRatio = 0.8f,
-            stiffness = 380f
+            dampingRatio = 0.85f,
+            stiffness = 420f
         ),
-        label = "card_elevation"
+        label = "card_lift"
+    )
+
+    val iconScale by animateFloatAsState(
+        targetValue = if (isFocused) 1.10f else 1.0f,
+        animationSpec = spring(
+            dampingRatio = 0.78f,
+            stiffness = 460f
+        ),
+        label = "icon_scale"
+    )
+
+    val accentBarProgress by animateFloatAsState(
+        targetValue = if (isFocused) 1f else 0f,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "accent_bar"
+    )
+
+    val iconTint by animateColorAsState(
+        targetValue = if (isFocused) Color(0xFF00E5FF) else Color.White,
+        animationSpec = tween(durationMillis = 150),
+        label = "icon_tint"
     )
 
     val cardShape = remember { RoundedCornerShape(18.dp) }
@@ -84,13 +102,9 @@ fun PrimaryShortcutCard(
             .graphicsLayer {
                 scaleX = cardScale
                 scaleY = cardScale
+                translationY = cardTranslationY
                 clip = false
             }
-            .shadow(
-                elevation = cardElevation.dp,
-                shape = cardShape,
-                spotColor = if (isFocused) Color.White.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.5f)
-            )
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
         shape = CardDefaults.shape(cardShape),
         scale = CardDefaults.scale(
@@ -166,12 +180,19 @@ fun PrimaryShortcutCard(
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.Start
             ) {
-                TvIcon(
-                    name = item.iconKey,
-                    size = 30.dp,
-                    color = if (isFocused) Color(0xFF00E5FF) else Color.White,
-                    strokeWidth = if (isFocused) 2.4f else 2.0f
-                )
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                    }
+                ) {
+                    TvIcon(
+                        name = item.iconKey,
+                        size = 30.dp,
+                        color = iconTint,
+                        strokeWidth = if (isFocused) 2.4f else 2.0f
+                    )
+                }
 
                 Column {
                     Text(
@@ -193,6 +214,28 @@ fun PrimaryShortcutCard(
                     )
                 }
             }
+
+            // Línea de acento inferior GPU-only que se despliega suavemente al recibir foco
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(0.55f)
+                    .height(2.5.dp)
+                    .graphicsLayer {
+                        scaleX = accentBarProgress
+                        alpha = accentBarProgress
+                    }
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                TvTokens.CyanNeon,
+                                Color.Transparent
+                            )
+                        ),
+                        RoundedCornerShape(50)
+                    )
+            )
         }
     }
 }

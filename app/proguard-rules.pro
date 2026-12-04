@@ -48,8 +48,11 @@
 -dontwarn org.schabi.newpipe.**
 -keep class org.mozilla.javascript.** { *; }
 -dontwarn org.mozilla.javascript.**
+-keep class org.jsoup.** { *; }
 -dontwarn org.jsoup.**
+-keep class com.grack.nanojson.** { *; }
 -dontwarn com.grack.nanojson.**
+-keep class cl.elboomlicanray.tvlauncher.presentation.playback.VideoPlayerActivity { *; }
 
 # Jetpack Compose & TV Material
 -keepclassmembers class * {

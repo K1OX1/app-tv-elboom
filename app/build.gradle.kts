@@ -16,8 +16,8 @@ android {
         applicationId = "cl.elboomlicanray.tvlauncher"
         minSdk = 26 // Android TV 8.0 Oreo (Soporte óptimo para hardware TV legado y moderno)
         targetSdk = 35
-        versionCode = 56
-        versionName = "1.0.56"
+        versionCode = 57
+        versionName = "1.0.57"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -57,6 +57,7 @@ android {
     }
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -127,6 +128,9 @@ dependencies {
 
     // Cliente HTTP OkHttp con CookieJar persistente
     implementation(libs.okhttp)
+
+    // Desugaring Java 11/17 + NIO requerido por NewPipeExtractor en Android 8-12 (API 26-31)
+    coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
 
     // Extractor nativo de streams YouTube para reproducción directa en ExoPlayer sin WebView
     implementation(libs.newpipe.extractor)

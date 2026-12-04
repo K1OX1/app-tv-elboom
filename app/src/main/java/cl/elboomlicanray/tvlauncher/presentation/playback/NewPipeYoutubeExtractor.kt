@@ -12,17 +12,26 @@ import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.stream.StreamInfo
+import org.schabi.newpipe.extractor.stream.VideoStream
 import java.util.concurrent.TimeUnit
 
 data class ExtractedYoutubeStream(
     val videoUrl: String,
-    val audioUrl: String? = null
+    val audioUrl: String? = null,
+    val isHls: Boolean = false,
+    val label: String = ""
 )
 
 /**
- * Extractor nativo de streams directos de YouTube (1080p MP4+M4A / HLS) mediante NewPipeExtractor.
- * Permite reproducir videos de YouTube en calidad completa directamente en Media3 ExoPlayer por hardware,
- * sin levantar Chromium WebView.
+ * Extractor nativo de streams directos de YouTube (1080p/720p H.264 MP4+M4A, HLS o MP4 combinado)
+ * mediante NewPipeExtractor.
+ *
+ * Optimizado para compatibilidad universal en Android TV Boxes (Android 8 a 15):
+ * - Prioriza H.264 (`avc1`) y descarta AV1 (`av01`) en videoOnly para evitar crashes de codec
+ *   en TV Boxes sin decodificador AV1 por hardware.
+ * - Entrega una cadena ordenada de candidatos de respaldo (1080p -> 720p -> HLS -> MP4 combinado)
+ *   para que ExoPlayer siempre reproduzca por hardware sin caer a WebView salvo último recurso.
+ * - Captura `Throwable` (no solo `Exception`) para garantizar cero cierres inesperados.
  */
 object NewPipeYoutubeExtractor {
 
@@ -49,19 +58,65 @@ object NewPipeYoutubeExtractor {
         }
     }
 
+    private fun VideoStream.isAvcH264(): Boolean {
+        val c = codec.orEmpty().lowercase()
+        return c.startsWith("avc1") || c.startsWith("h264") || c.contains("avc")
+    }
+
+    private fun VideoStream.isAv1(): Boolean {
+        val c = codec.orEmpty().lowercase()
+        return c.startsWith("av01") || c.contains("av1")
+    }
+
+    private fun pickBestVideoOnly(
+        streams: List<VideoStream>,
+        minHeight: Int,
+        maxHeight: Int,
+        preferLowPower: Boolean
+    ): VideoStream? {
+        val eligible = streams.filter {
+            it.format == MediaFormat.MPEG_4 &&
+                !it.content.isNullOrBlank() &&
+                !it.isAv1() &&
+                it.height in minHeight..maxHeight
+        }
+        if (eligible.isEmpty()) return null
+
+        // Preferir H.264 (avc1) universalmente decodificado por hardware en TV Boxes
+        val h264 = eligible.filter { it.isAvcH264() }.ifEmpty { eligible }
+
+        return h264.sortedWith(
+            compareByDescending<VideoStream> { it.height }
+                // En TV Boxes de baja potencia (1-2 GB RAM), preferir <= 30fps para fluidez 100% estable
+                .thenByDescending { if (preferLowPower) (if (it.fps in 1..30) 1 else 0) else 0 }
+                .thenBy { if (preferLowPower) it.fps.coerceAtLeast(0) else -it.fps.coerceAtLeast(0) }
+        ).firstOrNull()
+    }
+
     /**
-     * Extrae el mejor stream disponible hasta 1080p Full HD (videoOnly MP4 + audio M4A, HLS, o muxed MP4).
+     * Extrae una lista ordenada de candidatos nativos para ExoPlayer:
+     * 1. 1080p H.264 MP4 + M4A
+     * 2. 720p H.264 MP4 + M4A (si la TV Box rechaza 1080p)
+     * 3. HLS adaptativo
+     * 4. MP4 progresivo combinado (720p/360p, cero overhead de merge)
      */
-    fun extractBestStream(youtubeUrl: String, maxHeight: Int = 1080): ExtractedYoutubeStream? {
+    fun extractStreamCandidates(
+        youtubeUrl: String,
+        maxHeight: Int = 1080,
+        preferLowPower: Boolean = false
+    ): List<ExtractedYoutubeStream> {
         return try {
             ensureInitialized()
             val info = StreamInfo.getInfo(ServiceList.YouTube, youtubeUrl)
+            val candidates = ArrayList<ExtractedYoutubeStream>(4)
+            val seenUrls = HashSet<String>()
 
-            // 1. Preferir par 1080p MP4 (H.264) + audio M4A (AAC) para máxima calidad nativa en ExoPlayer
-            val bestVideoOnly = info.videoOnlyStreams
-                .filter { it.format == MediaFormat.MPEG_4 && !it.content.isNullOrBlank() && it.height in 1..maxHeight }
-                .sortedByDescending { it.height }
-                .firstOrNull()
+            fun addCandidate(candidate: ExtractedYoutubeStream) {
+                val key = "${candidate.videoUrl}|${candidate.audioUrl.orEmpty()}"
+                if (seenUrls.add(key)) {
+                    candidates.add(candidate)
+                }
+            }
 
             val bestAudio = info.audioStreams
                 .filter { (it.format == MediaFormat.M4A || it.format == MediaFormat.MPEG_4) && !it.content.isNullOrBlank() }
@@ -69,36 +124,90 @@ object NewPipeYoutubeExtractor {
                 .firstOrNull()
                 ?: info.audioStreams.firstOrNull { !it.content.isNullOrBlank() }
 
-            if (bestVideoOnly != null && bestAudio != null && bestVideoOnly.height >= 720) {
-                Log.i(TAG, "Stream Full HD extraído: ${bestVideoOnly.height}p MP4 + audio ${bestAudio.averageBitrate}kbps")
-                return ExtractedYoutubeStream(
-                    videoUrl = bestVideoOnly.content!!,
-                    audioUrl = bestAudio.content!!
+            if (bestAudio != null) {
+                // 1. 1080p H.264 MP4 + M4A
+                val fullHd = pickBestVideoOnly(
+                    streams = info.videoOnlyStreams,
+                    minHeight = 900,
+                    maxHeight = maxHeight,
+                    preferLowPower = preferLowPower
+                )
+                if (fullHd != null) {
+                    Log.i(TAG, "Candidato Full HD: ${fullHd.height}p ${fullHd.fps}fps (${fullHd.codec}) + audio ${bestAudio.averageBitrate}kbps")
+                    addCandidate(
+                        ExtractedYoutubeStream(
+                            videoUrl = fullHd.content!!,
+                            audioUrl = bestAudio.content!!,
+                            label = "${fullHd.height}p HD"
+                        )
+                    )
+                }
+
+                // 2. 720p H.264 MP4 + M4A como respaldo nativo de menor carga de decoder
+                val hd720 = pickBestVideoOnly(
+                    streams = info.videoOnlyStreams,
+                    minHeight = 480,
+                    maxHeight = minOf(720, maxHeight),
+                    preferLowPower = true
+                )
+                if (hd720 != null) {
+                    Log.i(TAG, "Candidato HD 720p: ${hd720.height}p ${hd720.fps}fps (${hd720.codec}) + audio ${bestAudio.averageBitrate}kbps")
+                    addCandidate(
+                        ExtractedYoutubeStream(
+                            videoUrl = hd720.content!!,
+                            audioUrl = bestAudio.content!!,
+                            label = "${hd720.height}p HD"
+                        )
+                    )
+                }
+            }
+
+            // 3. HLS adaptativo (si YouTube lo provee)
+            val hls = info.hlsUrl
+            if (!hls.isNullOrBlank()) {
+                Log.i(TAG, "Candidato HLS adaptativo agregado")
+                addCandidate(
+                    ExtractedYoutubeStream(
+                        videoUrl = hls,
+                        isHls = true,
+                        label = "HLS HD"
+                    )
                 )
             }
 
-            // 2. Fallback a HLS (adaptativo hasta 1080p)
-            val hls = info.hlsUrl
-            if (!hls.isNullOrBlank()) {
-                Log.i(TAG, "Stream HLS adaptativo extraído para ExoPlayer")
-                return ExtractedYoutubeStream(videoUrl = hls)
-            }
-
-            // 3. Fallback a stream MP4 combinado (720p/360p)
+            // 4. MP4 progresivo combinado (un solo stream video+audio, máxima compatibilidad universal)
             val muxedMp4 = info.videoStreams
-                .filter { !it.isVideoOnly && it.format == MediaFormat.MPEG_4 && !it.content.isNullOrBlank() }
+                .filter { !it.isVideoOnly && it.format == MediaFormat.MPEG_4 && !it.isAv1() && !it.content.isNullOrBlank() }
                 .sortedByDescending { it.height }
                 .firstOrNull { it.height in 1..maxHeight }
-                ?: info.videoStreams.firstOrNull { !it.isVideoOnly && !it.content.isNullOrBlank() }
+                ?: info.videoStreams.firstOrNull { !it.isVideoOnly && !it.isAv1() && !it.content.isNullOrBlank() }
 
-            muxedMp4?.content?.let {
-                Log.i(TAG, "Stream MP4 combinado extraído: ${muxedMp4.height}p")
-                ExtractedYoutubeStream(videoUrl = it)
+            muxedMp4?.content?.let { url ->
+                Log.i(TAG, "Candidato MP4 combinado agregado: ${muxedMp4.height}p")
+                addCandidate(
+                    ExtractedYoutubeStream(
+                        videoUrl = url,
+                        label = "${muxedMp4.height}p"
+                    )
+                )
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "No se pudo extraer stream nativo de YouTube, se usará fallback WebView: ${e.message}")
-            null
+
+            candidates
+        } catch (t: Throwable) {
+            Log.w(TAG, "No se pudo extraer stream nativo de YouTube, se usará fallback WebView: ${t.javaClass.simpleName}: ${t.message}")
+            emptyList()
         }
+    }
+
+    /**
+     * Extrae el mejor stream disponible hasta 1080p Full HD.
+     */
+    fun extractBestStream(
+        youtubeUrl: String,
+        maxHeight: Int = 1080,
+        preferLowPower: Boolean = false
+    ): ExtractedYoutubeStream? {
+        return extractStreamCandidates(youtubeUrl, maxHeight, preferLowPower).firstOrNull()
     }
 
     private class OkHttpDownloader(private val client: OkHttpClient) : Downloader() {

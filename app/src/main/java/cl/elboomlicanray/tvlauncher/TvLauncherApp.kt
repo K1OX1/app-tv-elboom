@@ -1,6 +1,10 @@
 package cl.elboomlicanray.tvlauncher
 
+import android.app.ActivityManager
 import android.app.Application
+import android.os.Build
+import android.os.Process
+import android.webkit.WebView
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -16,10 +20,11 @@ import dagger.hilt.android.HiltAndroidApp
  * Aplicación principal con Hilt y configuración optimizada de Coil para TV.
  *
  * Optimizaciones quirúrgicas para Android TV de 1GB-2GB RAM:
- * 1. Caché en memoria limitado a 12/24 MiB para prevenir OOM ante decodificación de galerías HD.
+ * 1. Caché en memoria limitado a 8/16 MiB para prevenir OOM ante decodificación de galerías HD.
  * 2. RGB_565 forzado para reducir consumo de RAM por píxel en un 50% frente a ARGB_8888.
  * 3. Purga agresiva en onTrimMemory ante TRIM_MEMORY_UI_HIDDEN (ej. cuando se abre Zapping/Netflix),
  *    permitiendo que las apps de streaming externas dispongan de toda la memoria física del TV.
+ * 4. Aislamiento seguro del proceso `:video` (sufijo WebView en Android 9+ y arranque liviano sin Firebase).
  */
 @HiltAndroidApp
 class TvLauncherApp : Application(), ImageLoaderFactory {
@@ -28,9 +33,35 @@ class TvLauncherApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+
+        val processName = resolveCurrentProcessName()
+        if (processName.endsWith(":video")) {
+            // Requerido en Android 9+ (API 28+) para evitar crash fatal si WebView se usa como fallback en :video
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                try {
+                    WebView.setDataDirectorySuffix("video")
+                } catch (_: Throwable) {}
+            }
+            // No inicializar Firebase ni tareas de launcher en el proceso efímero de video
+            return
+        }
+
         try {
             com.google.firebase.messaging.FirebaseMessaging.getInstance().subscribeToTopic("all_cabanas")
-        } catch (_: Exception) {}
+        } catch (_: Throwable) {}
+    }
+
+    private fun resolveCurrentProcessName(): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return getProcessName().orEmpty()
+        }
+        return try {
+            val myPid = Process.myPid()
+            val am = getSystemService(ACTIVITY_SERVICE) as? ActivityManager
+            am?.runningAppProcesses?.firstOrNull { it.pid == myPid }?.processName.orEmpty()
+        } catch (_: Throwable) {
+            ""
+        }
     }
 
     override fun newImageLoader(): ImageLoader {

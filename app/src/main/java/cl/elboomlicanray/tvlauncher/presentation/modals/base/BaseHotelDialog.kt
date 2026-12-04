@@ -1,5 +1,8 @@
 package cl.elboomlicanray.tvlauncher.presentation.modals.base
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -12,6 +15,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -53,17 +57,29 @@ fun BaseHotelDialog(
         )
     ) {
         val closeFocusRequester = remember { FocusRequester() }
+        val modalEntrance = remember { Animatable(0f) }
 
         LaunchedEffect(Unit) {
             try {
                 closeFocusRequester.requestFocus()
             } catch (_: Exception) {}
+            modalEntrance.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+            )
         }
 
         Box(
             modifier = Modifier
                 .width(dialogWidth)
                 .wrapContentHeight()
+                .graphicsLayer {
+                    val p = modalEntrance.value
+                    alpha = p
+                    val s = 0.96f + (0.04f * p)
+                    scaleX = s
+                    scaleY = s
+                }
                 .clip(TvTokens.RadiusModal)
                 .background(
                     androidx.compose.ui.graphics.Brush.verticalGradient(

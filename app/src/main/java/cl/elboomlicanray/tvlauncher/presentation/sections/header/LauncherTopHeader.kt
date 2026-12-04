@@ -203,6 +203,17 @@ fun LauncherTopHeader(
 
             val statusText = if (isConnected) "Conexión a elboom.cl" else "Conexión al servidor"
 
+            val statusPulse = rememberInfiniteTransition(label = "conn_dot_pulse")
+            val dotPulseAlpha by statusPulse.animateFloat(
+                initialValue = 0.45f,
+                targetValue = 1.0f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "conn_dot_alpha"
+            )
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -219,14 +230,14 @@ fun LauncherTopHeader(
                     )
                     .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
-                // Punto de estado discreto
+                // Punto de estado con pulso respiratorio GPU-only (0 recomposiciones)
                 Box(
                     modifier = Modifier
                         .size(8.dp)
-                        .clip(CircleShape)
                         .graphicsLayer {
-                            alpha = 1f
+                            alpha = dotPulseAlpha
                         }
+                        .clip(CircleShape)
                         .background(statusDotColor)
                 )
 

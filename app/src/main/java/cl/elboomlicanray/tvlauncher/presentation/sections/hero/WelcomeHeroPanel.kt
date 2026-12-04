@@ -124,9 +124,20 @@ fun WelcomeHeroPanel(
     }
 
     val heroShape = remember { RoundedCornerShape(20.dp) }
+    val entranceProgress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        entranceProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+        )
+    }
 
     Box(
         modifier = modifier
+            .graphicsLayer {
+                alpha = entranceProgress.value
+                translationY = (1f - entranceProgress.value) * 14f
+            }
             .clip(heroShape)
             .background(TvTokens.CardBackgroundRest)
             .border(

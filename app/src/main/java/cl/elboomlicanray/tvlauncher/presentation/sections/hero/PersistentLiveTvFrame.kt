@@ -226,11 +226,18 @@ fun PersistentLiveTvFrame(
                 modifier = Modifier.fillMaxSize()
             )
 
-            if (!isVideoReady) {
+            val placeholderAlpha by animateFloatAsState(
+                targetValue = if (isVideoReady) 0f else 1f,
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                label = "tv_placeholder_fade"
+            )
+            if (placeholderAlpha > 0.01f) {
                 AsyncImage(
                     model = "https://images.unsplash.com/photo-1506744038136-46273834b3fb?q=80&w=1280&auto=format&fit=crop",
                     contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = placeholderAlpha },
                     contentScale = ContentScale.Crop
                 )
             }
@@ -263,10 +270,21 @@ fun PersistentLiveTvFrame(
                         .background(Color(0xFFDC2626))
                         .padding(horizontal = 9.dp, vertical = 3.5.dp)
                 ) {
+                    val livePulse = rememberInfiniteTransition(label = "live_dot_pulse")
+                    val liveDotAlpha by livePulse.animateFloat(
+                        initialValue = 0.35f,
+                        targetValue = 1.0f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 1350, easing = FastOutSlowInEasing),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "live_dot_alpha"
+                    )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
                                 .size(6.dp)
+                                .graphicsLayer { alpha = liveDotAlpha }
                                 .clip(CircleShape)
                                 .background(Color.White)
                         )
