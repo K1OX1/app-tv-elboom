@@ -1,7 +1,10 @@
 package cl.elboomlicanray.tvlauncher.data.repository
 
 import android.util.Log
+import cl.elboomlicanray.tvlauncher.BuildConfig
 import cl.elboomlicanray.tvlauncher.data.helper.HotelPreferencesHelper
+import cl.elboomlicanray.tvlauncher.data.security.PersistentCookieJar
+import cl.elboomlicanray.tvlauncher.data.security.TvDeviceSecurityManager
 import cl.elboomlicanray.tvlauncher.domain.model.AccommodationUnit
 import cl.elboomlicanray.tvlauncher.domain.model.AuthTokenException
 import cl.elboomlicanray.tvlauncher.domain.model.CleaningInfo
@@ -19,20 +22,27 @@ import cl.elboomlicanray.tvlauncher.domain.model.ScreenStayState
 import cl.elboomlicanray.tvlauncher.domain.model.WeatherInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import javax.inject.Inject
 import javax.inject.Singleton
-import cl.elboomlicanray.tvlauncher.data.security.TvDeviceSecurityManager
 
 @Singleton
 class HotelTvRepository @Inject constructor(
     private val preferencesHelper: HotelPreferencesHelper,
-    private val securityManager: TvDeviceSecurityManager
+    private val securityManager: TvDeviceSecurityManager,
+    private val okHttpClient: OkHttpClient,
+    private val persistentCookieJar: PersistentCookieJar
 ) {
     companion object {
         private const val TAG = "HotelTvRepository"
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private const val OPEN_METEO_URL =
             "https://api.open-meteo.com/v1/forecast?latitude=-39.49&longitude=-72.15&current=temperature_2m,is_day,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,wind_speed_10m_max&timezone=America%2FSantiago"
         private const val ACCOMMODATIONS_URL = "https://elboom.cl/api/accommodations"
@@ -100,118 +110,102 @@ class HotelTvRepository @Inject constructor(
     }
 
     suspend fun fetchHotelStayData(): Result<GuestStayInfo> = withContext(Dispatchers.IO) {
-        val unit = preferencesHelper.getConfiguredUnit()
-        val sessionCookie = securityManager.getSessionCookie()
-        val legacyToken = preferencesHelper.getUnitToken()
-
-        if (sessionCookie.isNullOrBlank() && legacyToken.isBlank()) {
+        if (!preferencesHelper.isUnitConfigured() || !persistentCookieJar.hasValidSessionCookie()) {
             return@withContext Result.failure(AuthTokenException("Televisor no emparejado. Se requiere vincular el dispositivo."))
         }
 
-        // Cero tokens en parámetros de URL: la autenticación viaja de forma segura por Cookie HttpOnly o encabezado
+        val unit = preferencesHelper.getConfiguredUnit()
         val endpoint = "${preferencesHelper.getApiBaseUrl()}?unit=${unit.id}"
 
-        var connection: HttpURLConnection? = null
         try {
-            val url = URL(endpoint)
-            connection = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 6000
-                readTimeout = 6000
-                requestMethod = "GET"
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("Cache-Control", "no-cache")
-                if (!sessionCookie.isNullOrBlank()) {
-                    setRequestProperty("Cookie", "elboom_tv_device=$sessionCookie")
-                }
-                if (legacyToken.isNotBlank()) {
-                    setRequestProperty("Authorization", "Bearer $legacyToken")
-                }
-                setRequestProperty("User-Agent", "ElBoom-SmartTV/${cl.elboomlicanray.tvlauncher.BuildConfig.VERSION_NAME}")
-                useCaches = false
-            }
+            val request = Request.Builder()
+                .url(endpoint)
+                .get()
+                .header("Accept", "application/json")
+                .header("Cache-Control", "no-cache")
+                .header("User-Agent", "ElBoom-SmartTV/${BuildConfig.VERSION_NAME}")
+                .build()
 
-            val statusCode = connection.responseCode
-            if (statusCode == 200) {
-                // Capturar renovación de cookie de sesión si el servidor actualizó la cabaña
-                val setCookieHeaders = connection.headerFields["Set-Cookie"]
-                    ?: connection.headerFields["set-cookie"]
-                    ?: emptyList()
-                for (header in setCookieHeaders) {
-                    if (header.contains("elboom_tv_device=")) {
-                        val raw = header.substringAfter("elboom_tv_device=").substringBefore(";")
-                        if (raw.isNotBlank()) {
-                            securityManager.saveSessionCookie(raw.trim())
-                            break
-                        }
-                    }
-                }
+            okHttpClient.newCall(request).execute().use { response ->
+                val statusCode = response.code
+                val responseText = response.body?.string().orEmpty()
 
-                val responseText = connection.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(responseText)
-                val isSuccess = json.optBoolean("success", true) || json.has("screen") || json.has("unit") || json.has("guest")
-                if (isSuccess && !json.has("error")) {
-                    val parsedUnitId = json.optJSONObject("unit")?.optInt("id") ?: 0
-                    val activeUnit = if (parsedUnitId > 0) {
-                        if (parsedUnitId != preferencesHelper.getConfiguredUnitId()) {
-                            preferencesHelper.setConfiguredUnitId(parsedUnitId)
-                            Log.i(TAG, "Cabaña reasignada dinámicamente desde el panel a ID: $parsedUnitId")
+                if (statusCode == 200) {
+                    val json = JSONObject(responseText)
+                    val isSuccess = json.optBoolean("success", true) || json.has("screen") || json.has("unit") || json.has("guest")
+                    if (isSuccess && !json.has("error")) {
+                        val parsedUnitId = json.optJSONObject("unit")?.optInt("id") ?: 0
+                        val activeUnit = if (parsedUnitId > 0) {
+                            if (parsedUnitId != preferencesHelper.getConfiguredUnitId()) {
+                                preferencesHelper.setConfiguredUnitId(parsedUnitId)
+                                Log.i(TAG, "Cabaña reasignada dinámicamente desde el panel a ID: $parsedUnitId")
+                            }
+                            preferencesHelper.getConfiguredUnit()
+                        } else {
+                            unit
                         }
-                        preferencesHelper.getConfiguredUnit()
-                    } else {
-                        unit
+                        val stayInfo = parseHotelTvJson(json, activeUnit)
+                        return@withContext Result.success(stayInfo)
                     }
-                    val stayInfo = parseHotelTvJson(json, activeUnit)
-                    return@withContext Result.success(stayInfo)
+                    return@withContext Result.failure(NetworkOfflineException("Respuesta inválida del servidor"))
+                } else if (statusCode == 401) {
+                    // ÚNICAMENTE en HTTP 401: revocación o cambio de cabaña -> limpiar unitId y cookie
+                    persistentCookieJar.clearHotelTvCookies()
+                    preferencesHelper.clearCabinConfiguration()
+                    return@withContext Result.failure(AuthTokenException("Sesión revocada o cambiada por el administrador (HTTP 401)."))
+                } else {
+                    // 429, 5xx u otros errores temporales: NO borrar ni unitId ni cookie
+                    return@withContext Result.failure(NetworkOfflineException("Error temporal del servidor (HTTP $statusCode)"))
                 }
-            } else if (statusCode == 401 || statusCode == 403) {
-                // Revocación o expiración: limpiar inmediatamente la sesión local y la unidad asignada
-                securityManager.clearSession()
-                preferencesHelper.clearCabinConfiguration()
-                return@withContext Result.failure(AuthTokenException("Sesión no autorizada o revocada por el administrador (HTTP $statusCode)."))
             }
-            Result.failure(Exception("HTTP $statusCode al consultar Hotel TV"))
+        } catch (e: IOException) {
+            Log.w(TAG, "Sin conexión o timeout al sincronizar Hotel TV: ${e.message}")
+            return@withContext Result.failure(NetworkOfflineException("Sin conexión a internet: ${e.message}"))
         } catch (e: Exception) {
-            Log.w(TAG, "No se pudo sincronizar Hotel TV en vivo: ${e.message}")
-            if (e is AuthTokenException) {
+            Log.w(TAG, "Error inesperado sincronizando Hotel TV: ${e.message}")
+            return@withContext if (e is AuthTokenException) {
                 Result.failure(e)
-            } else if (e is java.io.IOException) {
-                Result.failure(NetworkOfflineException("Sin conexión a internet: ${e.message}"))
             } else {
-                Result.failure(e)
+                Result.failure(NetworkOfflineException("Error de comunicación con el servidor: ${e.message}"))
             }
-        } finally {
-            connection?.disconnect()
         }
     }
 
-    suspend fun markCleaningReady(unitId: Int, taskToken: String): Boolean = withContext(Dispatchers.IO) {
-        if (taskToken.isBlank() || preferencesHelper.getConfiguredUnit().id != unitId) return@withContext false
-        val url = URL(preferencesHelper.getApiBaseUrl().trimEnd('/') + "/cleaning/ready")
-        val connection = url.openConnection() as HttpURLConnection
+    suspend fun markCleaningReady(unitId: Int, taskToken: String): Result<Boolean> = withContext(Dispatchers.IO) {
+        if (taskToken.isBlank() || preferencesHelper.getConfiguredUnit().id != unitId) {
+            return@withContext Result.success(false)
+        }
+        val endpoint = preferencesHelper.getApiBaseUrl().trimEnd('/') + "/cleaning/ready"
         try {
-            val sessionCookie = securityManager.getSessionCookie()
-            val token = preferencesHelper.getUnitToken()
-            connection.requestMethod = "POST"
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = 6000
-            connection.readTimeout = 6000
-            connection.doOutput = true
-            if (!sessionCookie.isNullOrBlank()) {
-                connection.setRequestProperty("Cookie", "elboom_tv_device=$sessionCookie")
+            val bodyJson = JSONObject().apply {
+                put("unitId", unitId)
+                put("taskToken", taskToken)
             }
-            if (token.isNotBlank()) {
-                connection.setRequestProperty("Authorization", "Bearer $token")
-                connection.setRequestProperty("x-tv-token", token)
+            val request = Request.Builder()
+                .url(endpoint)
+                .post(bodyJson.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .header("Accept", "application/json")
+                .header("User-Agent", "ElBoom-SmartTV/${BuildConfig.VERSION_NAME}")
+                .build()
+
+            okHttpClient.newCall(request).execute().use { response ->
+                val statusCode = response.code
+                if (statusCode == 401) {
+                    persistentCookieJar.clearHotelTvCookies()
+                    preferencesHelper.clearCabinConfiguration()
+                    return@withContext Result.failure(AuthTokenException("Sesión revocada (HTTP 401)."))
+                }
+                val responseText = response.body?.string().orEmpty()
+                val ok = statusCode in 200..299 &&
+                    responseText.isNotBlank() &&
+                    JSONObject(responseText).optBoolean("success", false)
+                Result.success(ok)
             }
-            connection.setRequestProperty("Content-Type", "application/json")
-            connection.outputStream.bufferedWriter().use {
-                it.write(JSONObject().put("unitId", unitId).put("taskToken", taskToken).toString())
-            }
-            connection.responseCode in 200..299 &&
-                connection.inputStream.bufferedReader().use { JSONObject(it.readText()).optBoolean("success") }
-        } catch (_: java.io.IOException) { false }
-          catch (_: org.json.JSONException) { false }
-        finally { connection.disconnect() }
+        } catch (_: IOException) {
+            Result.success(false)
+        } catch (_: org.json.JSONException) {
+            Result.success(false)
+        }
     }
 
     private fun parseHotelTvJson(json: JSONObject, unit: AccommodationUnit): GuestStayInfo {
@@ -419,8 +413,13 @@ class HotelTvRepository @Inject constructor(
         val total = guestObj?.optLong("total", 0L) ?: 0L
         val prepay = guestObj?.optLong("prepay", 0L) ?: 0L
         val balance = guestObj?.optLong("balance", 0L) ?: 0L
-        val isPaid = guestObj?.optBoolean("isPaid", true) ?: true
-        val balanceMessage = guestObj?.optString("balanceMessage", "Cuenta al día") ?: "Cuenta al día"
+        val isPaid = if (guestObj != null && guestObj.has("isPaid")) {
+            guestObj.optBoolean("isPaid", false)
+        } else {
+            balance <= 0L && (prepay > 0L || total > 0L)
+        }
+        val balanceMessage = guestObj?.optString("balanceMessage", "")?.takeIf { it.isNotBlank() }
+            ?: if (isPaid) "Cuenta al día" else if (balance > 0L) "Saldo pendiente" else "Sin abono registrado"
         val checkoutAlert = if (checkoutObj?.has("checkoutAlert") == true && !checkoutObj.isNull("checkoutAlert")) checkoutObj.optString("checkoutAlert") else null
 
         val screenState = if (isCheckoutDay) ScreenStayState.CHECKOUT_DAY else ScreenStayState.IN_STAY
@@ -1060,40 +1059,16 @@ class HotelTvRepository @Inject constructor(
         googleMapsUrl: String
     ): Result<String> = withContext(Dispatchers.IO) {
         val unit = preferencesHelper.getConfiguredUnit()
-        val sessionCookie = securityManager.getSessionCookie()
-        val token = preferencesHelper.getUnitToken()
         val baseUrl = preferencesHelper.getApiBaseUrl()
-        // El endpoint base suele ser https://elboom.cl/api/hotel-tv
         val endpoint = if (baseUrl.endsWith("/hotel-tv")) {
             baseUrl.replace("/hotel-tv", "/hotel-tv/send-attraction")
         } else {
             "https://elboom.cl/api/hotel-tv/send-attraction"
         }
 
-        var connection: HttpURLConnection? = null
         try {
-            val url = URL(endpoint)
-            connection = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 8000
-                readTimeout = 8000
-                requestMethod = "POST"
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                setRequestProperty("Accept", "application/json")
-                if (!sessionCookie.isNullOrBlank()) {
-                    setRequestProperty("Cookie", "elboom_tv_device=$sessionCookie")
-                }
-                if (token.isNotBlank()) {
-                    setRequestProperty("Authorization", "Bearer $token")
-                    setRequestProperty("x-tv-token", token)
-                }
-                setRequestProperty("User-Agent", "ElBoom-SmartTV/${cl.elboomlicanray.tvlauncher.BuildConfig.VERSION_NAME}")
-                useCaches = false
-            }
-
             val jsonBody = JSONObject().apply {
                 put("unitId", unit.id)
-                put("token", token)
                 put("attractionName", attractionName)
                 put("category", category)
                 put("hours", hours)
@@ -1102,55 +1077,58 @@ class HotelTvRepository @Inject constructor(
                 put("googleMapsUrl", googleMapsUrl)
             }
 
-            connection.outputStream.use { os ->
-                val input = jsonBody.toString().toByteArray(Charsets.UTF_8)
-                os.write(input, 0, input.size)
-            }
+            val request = Request.Builder()
+                .url(endpoint)
+                .post(jsonBody.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .header("Accept", "application/json")
+                .header("User-Agent", "ElBoom-SmartTV/${BuildConfig.VERSION_NAME}")
+                .build()
 
-            val statusCode = connection.responseCode
-            if (statusCode == 401 || statusCode == 403) {
-                return@withContext Result.failure(AuthTokenException("Se requiere un Token válido. El token fue modificado en administración o es incorrecto (HTTP $statusCode)."))
-            }
+            okHttpClient.newCall(request).execute().use { response ->
+                val statusCode = response.code
+                if (statusCode == 401) {
+                    persistentCookieJar.clearHotelTvCookies()
+                    preferencesHelper.clearCabinConfiguration()
+                    return@withContext Result.failure(AuthTokenException("Sesión revocada o expirada (HTTP 401)."))
+                }
 
-            val responseStream = if (statusCode in 200..299) connection.inputStream else connection.errorStream
-            val responseText = responseStream?.bufferedReader()?.use { it.readText() } ?: ""
+                val responseText = response.body?.string().orEmpty()
+                if (responseText.isNotBlank()) {
+                    val contentType = response.header("Content-Type") ?: ""
+                    val isJson = contentType.contains("application/json") || responseText.trim().startsWith("{")
 
-            if (responseText.isNotBlank()) {
-                val contentType = connection.contentType ?: ""
-                val isJson = contentType.contains("application/json") || responseText.trim().startsWith("{")
-                
-                if (isJson) {
-                    val json = JSONObject(responseText)
-                    if (json.optBoolean("success", false)) {
-                        val guestName = json.optString("guestFirstName", "")
-                        val msg = json.optString("message", "Información enviada exitosamente a tu WhatsApp")
-                        val resultMsg = if (guestName.isNotBlank()) "¡Listo $guestName! Te enviamos los detalles a tu WhatsApp" else msg
-                        Result.success(resultMsg)
+                    if (isJson) {
+                        val json = JSONObject(responseText)
+                        if (json.optBoolean("success", false)) {
+                            val guestName = json.optString("guestFirstName", "")
+                            val msg = json.optString("message", "Información enviada exitosamente a tu WhatsApp")
+                            val resultMsg = if (guestName.isNotBlank()) "¡Listo $guestName! Te enviamos los detalles a tu WhatsApp" else msg
+                            Result.success(resultMsg)
+                        } else {
+                            val err = json.optString("error", "No se pudo enviar el mensaje")
+                            Result.failure(Exception(err))
+                        }
                     } else {
-                        val err = json.optString("error", "No se pudo enviar el mensaje")
-                        Result.failure(Exception(err))
+                        if (statusCode == 404) {
+                            Result.failure(Exception("Servicio temporalmente no disponible (404). El servidor se está actualizando."))
+                        } else {
+                            Result.failure(Exception("Respuesta inesperada del servidor ($statusCode). Intenta de nuevo."))
+                        }
                     }
                 } else {
-                    if (statusCode == 404) {
-                        Result.failure(Exception("Servicio temporalmente no disponible (404). El servidor se está actualizando."))
-                    } else {
-                        Result.failure(Exception("Respuesta inesperada del servidor ($statusCode). Intenta de nuevo."))
-                    }
+                    Result.failure(Exception("Error en servidor ($statusCode)"))
                 }
-            } else {
-                Result.failure(Exception("Error en servidor ($statusCode)"))
             }
+        } catch (e: IOException) {
+            Log.e(TAG, "Sin conexión al enviar atractivo a WhatsApp: ${e.message}")
+            Result.failure(NetworkOfflineException("Sin conexión a internet al enviar mensaje"))
         } catch (e: Exception) {
             Log.e(TAG, "Error enviando atractivo a WhatsApp: ${e.message}", e)
             if (e is AuthTokenException) {
                 Result.failure(e)
-            } else if (e is java.io.IOException) {
-                Result.failure(NetworkOfflineException("Sin conexión a internet al enviar mensaje"))
             } else {
                 Result.failure(Exception(e.message ?: "Error de conexión con el servidor"))
             }
-        } finally {
-            connection?.disconnect()
         }
     }
 }

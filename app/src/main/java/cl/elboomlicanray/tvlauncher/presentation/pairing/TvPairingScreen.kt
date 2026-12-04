@@ -54,6 +54,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.graphics.BitmapFactory
+import android.util.Base64
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import cl.elboomlicanray.tvlauncher.domain.model.TvPairingUiState
 import cl.elboomlicanray.tvlauncher.presentation.components.qr.QrCodeView
 import cl.elboomlicanray.tvlauncher.presentation.theme.TvTokens
@@ -181,6 +186,9 @@ private fun PairingActiveView(
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Columna Izquierda: QR Grande y Nítido (320x320dp)
+        val qrBitmap = remember(state.qrDataUrl) {
+            decodeQrDataUrl(state.qrDataUrl)
+        }
         Box(
             modifier = Modifier
                 .size(330.dp)
@@ -190,10 +198,19 @@ private fun PairingActiveView(
                 .padding(14.dp),
             contentAlignment = Alignment.Center
         ) {
-            QrCodeView(
-                content = state.approvalUrl,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (qrBitmap != null) {
+                Image(
+                    bitmap = qrBitmap.asImageBitmap(),
+                    contentDescription = "Código QR para vincular televisor",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit
+                )
+            } else {
+                QrCodeView(
+                    content = state.approvalUrl,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         // Columna Derecha: Información y Código Monospace de 6 Dígitos
@@ -637,5 +654,17 @@ private fun TvButton(
                 color = if (isFocused) Color.Black else Color.White
             )
         }
+    }
+}
+
+private fun decodeQrDataUrl(dataUrl: String?): android.graphics.Bitmap? {
+    if (dataUrl.isNullOrBlank()) return null
+    return try {
+        val base64Part = dataUrl.substringAfter("base64,", "")
+        if (base64Part.isBlank()) return null
+        val bytes = Base64.decode(base64Part, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    } catch (_: Exception) {
+        null
     }
 }

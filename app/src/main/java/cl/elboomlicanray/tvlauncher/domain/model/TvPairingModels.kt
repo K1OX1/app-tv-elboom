@@ -23,7 +23,8 @@ sealed interface TvPairingUiState {
         val code: String,
         val approvalUrl: String,
         val expiresAt: Long,
-        val secondsRemaining: Int
+        val secondsRemaining: Int,
+        val qrDataUrl: String? = null
     ) : TvPairingUiState
 
     data class Approved(

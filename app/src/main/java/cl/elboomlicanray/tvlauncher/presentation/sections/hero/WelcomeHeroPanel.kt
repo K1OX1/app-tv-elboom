@@ -115,12 +115,12 @@ fun WelcomeHeroPanel(
     }
 
     // Formateo de saldo
-    val hasPendingBalance = guestStay.isOccupied && guestStay.balance > 0L && !guestStay.isPaid
+    val hasPendingBalance = guestStay.isOccupied && !guestStay.isPaid
     val clpFormatter = remember { NumberFormat.getIntegerInstance(Locale("es", "CL")) }
-    val balanceText = if (hasPendingBalance) {
-        "$${clpFormatter.format(guestStay.balance)} CLP"
-    } else {
-        "Cuenta al día ✓"
+    val balanceText = when {
+        hasPendingBalance && guestStay.balance > 0L -> "$${clpFormatter.format(guestStay.balance)} CLP pendiente"
+        hasPendingBalance -> guestStay.balanceMessage.ifBlank { "Pendiente de pago" }
+        else -> "Cuenta al día ✓"
     }
 
     val heroShape = remember { RoundedCornerShape(20.dp) }
@@ -391,20 +391,25 @@ fun WelcomeHeroPanel(
                         )
                     }
 
-                    // Saldo pendiente / Estado de cuenta
+                    // Estado de cuenta / Estadía
+                    val hasFinancialInfo = guestStay.totalAmount > 0L || guestStay.prepaidAmount > 0L || guestStay.balance > 0L || !guestStay.isPaid
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            TvIcon(name = "card", size = 13.dp, color = TvTokens.TextSlate)
+                            TvIcon(name = if (hasFinancialInfo) "card" else "moon", size = 13.dp, color = TvTokens.TextSlate)
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(text = "Estado de cuenta", color = TvTokens.TextSlate, fontSize = 11.sp)
+                            Text(
+                                text = if (hasFinancialInfo) "Estado de cuenta" else "Estadía",
+                                color = TvTokens.TextSlate,
+                                fontSize = 11.sp
+                            )
                         }
                         Text(
-                            text = balanceText,
-                            color = if (hasPendingBalance) TvTokens.AmberPending else TvTokens.EmeraldSuccessText,
+                            text = if (hasFinancialInfo) balanceText else guestStay.stayProgress.ifBlank { "En curso" },
+                            color = if (hasFinancialInfo && hasPendingBalance) TvTokens.AmberPending else TvTokens.EmeraldSuccessText,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )

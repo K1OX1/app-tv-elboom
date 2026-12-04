@@ -41,6 +41,7 @@ class TvDeviceSecurityManager @Inject constructor(
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_TAG_LENGTH = 128
         private const val IV_SIZE = 12
+        private val DEVICE_ID_REGEX = Regex("^[a-zA-Z0-9_-]{16,128}$")
     }
 
     private val prefs: SharedPreferences by lazy {
@@ -58,7 +59,7 @@ class TvDeviceSecurityManager @Inject constructor(
     @Synchronized
     fun getDeviceId(): String {
         var id = prefs.getString(KEY_DEVICE_ID, null)
-        if (id.isNullOrBlank() || id.length < 16) {
+        if (id.isNullOrBlank() || !DEVICE_ID_REGEX.matches(id)) {
             id = UUID.randomUUID().toString().replace("-", "")
             prefs.edit().putString(KEY_DEVICE_ID, id).commit()
             Log.i(TAG, "Nuevo identificador aleatorio de TV generado exitosamente.")
@@ -101,42 +102,33 @@ class TvDeviceSecurityManager @Inject constructor(
     }
 
     /**
-     * Guarda la cookie de sesión firmada de forma cifrada mediante Android Keystore.
-     * El valor en texto plano nunca se guarda en disco ni se envía a logs.
+     * Cifra un texto arbitrario usando AES-256-GCM respaldado por Android Keystore.
      */
     @Synchronized
-    fun saveSessionCookie(cookieValue: String) {
-        if (cookieValue.isBlank()) {
-            clearSession()
-            return
-        }
-        try {
+    fun encryptString(plainText: String): String? {
+        return try {
             val secretKey = getOrCreateSecretKey()
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, secretKey)
             val iv = cipher.iv
-            val cipherText = cipher.doFinal(cookieValue.toByteArray(Charsets.UTF_8))
+            val cipherText = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
 
-            // Prepend IV al ciphertext: [12 bytes IV][ciphertext + tag]
             val combined = ByteArray(iv.size + cipherText.size)
             System.arraycopy(iv, 0, combined, 0, iv.size)
             System.arraycopy(cipherText, 0, combined, iv.size, cipherText.size)
 
-            val encoded = Base64.encodeToString(combined, Base64.NO_WRAP)
-            prefs.edit().putString(KEY_ENCRYPTED_COOKIE, encoded).commit()
-            Log.i(TAG, "Sesión de televisor cifrada y persistida de forma segura.")
+            Base64.encodeToString(combined, Base64.NO_WRAP)
         } catch (e: Exception) {
-            Log.e(TAG, "Error al cifrar la sesión de TV", e)
+            Log.e(TAG, "Error al cifrar datos de sesión de TV", e)
+            null
         }
     }
 
     /**
-     * Recupera y descifra la cookie de sesión desde Android Keystore.
-     * Retorna null si no existe o si no se puede descifrar.
+     * Descifra un texto cifrado con [encryptString] usando Android Keystore.
      */
     @Synchronized
-    fun getSessionCookie(): String? {
-        val encoded = prefs.getString(KEY_ENCRYPTED_COOKIE, null) ?: return null
+    fun decryptString(encoded: String): String? {
         return try {
             val combined = Base64.decode(encoded, Base64.NO_WRAP)
             if (combined.size <= IV_SIZE) return null
@@ -154,10 +146,40 @@ class TvDeviceSecurityManager @Inject constructor(
             val plainBytes = cipher.doFinal(cipherText)
             String(plainBytes, Charsets.UTF_8)
         } catch (e: Exception) {
-            Log.e(TAG, "No se pudo descifrar la sesión de TV (clave revocada o modificada)", e)
-            clearSession()
+            Log.e(TAG, "No se pudo descifrar datos de sesión de TV (clave revocada o modificada)", e)
             null
         }
+    }
+
+    /**
+     * Guarda la cookie de sesión firmada de forma cifrada mediante Android Keystore.
+     * El valor en texto plano nunca se guarda en disco ni se envía a logs.
+     */
+    @Synchronized
+    fun saveSessionCookie(cookieValue: String) {
+        if (cookieValue.isBlank()) {
+            clearSession()
+            return
+        }
+        val encoded = encryptString(cookieValue)
+        if (encoded != null) {
+            prefs.edit().putString(KEY_ENCRYPTED_COOKIE, encoded).commit()
+            Log.i(TAG, "Sesión de televisor cifrada y persistida de forma segura.")
+        }
+    }
+
+    /**
+     * Recupera y descifra la cookie de sesión desde Android Keystore.
+     * Retorna null si no existe o si no se puede descifrar.
+     */
+    @Synchronized
+    fun getSessionCookie(): String? {
+        val encoded = prefs.getString(KEY_ENCRYPTED_COOKIE, null) ?: return null
+        val decrypted = decryptString(encoded)
+        if (decrypted == null) {
+            clearSession()
+        }
+        return decrypted
     }
 
     /**

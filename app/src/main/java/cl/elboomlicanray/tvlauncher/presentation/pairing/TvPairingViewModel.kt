@@ -32,10 +32,6 @@ class TvPairingViewModel @Inject constructor(
     private var countdownJob: Job? = null
     private var currentCode: String? = null
 
-    init {
-        startPairing()
-    }
-
     fun startPairing() {
         stopJobs()
         _uiState.value = TvPairingUiState.Loading("Generando código de vinculación...")
@@ -50,7 +46,8 @@ class TvPairingViewModel @Inject constructor(
                     code = response.code,
                     approvalUrl = response.approvalUrl,
                     expiresAt = response.expiresAt,
-                    secondsRemaining = totalSeconds
+                    secondsRemaining = totalSeconds,
+                    qrDataUrl = response.qrDataUrl
                 )
 
                 startCountdown(response.expiresAt)
@@ -96,12 +93,39 @@ class TvPairingViewModel @Inject constructor(
             while (isActive) {
                 val result = pairingRepository.pollPairingStatus(code)
                 result.onSuccess { response ->
-                    if (response.status == "approved" && response.unitId != null) {
-                        stopJobs()
-                        val unit = OFFICIAL_ACCOMMODATION_UNITS.firstOrNull { it.id == response.unitId }
-                        val unitName = unit?.name ?: "Cabaña N°${response.unitId}"
-                        _uiState.value = TvPairingUiState.Approved(response.unitId, unitName)
-                        return@launch
+                    when (response.status) {
+                        "expired" -> {
+                            pollingJob = null
+                            countdownJob?.cancel()
+                            countdownJob = null
+                            startPairing()
+                            return@launch
+                        }
+                        "approved" -> {
+                            if (response.unitId != null) {
+                                // Detener polling y countdown sin cancelar la corrutina que ejecuta el claim
+                                pollingJob = null
+                                countdownJob?.cancel()
+                                countdownJob = null
+                                val approvedUnitId = response.unitId
+                                viewModelScope.launch {
+                                    val claimResult = pairingRepository.claimPairing(code)
+                                    claimResult.onSuccess { claimed ->
+                                        val finalUnitId = claimed.unitId ?: approvedUnitId
+                                        val unit = OFFICIAL_ACCOMMODATION_UNITS.firstOrNull { it.id == finalUnitId }
+                                        val unitName = unit?.name ?: "Cabaña N°$finalUnitId"
+                                        _uiState.value = TvPairingUiState.Approved(finalUnitId, unitName)
+                                    }.onFailure { err ->
+                                        if (err is NetworkOfflineException) {
+                                            _uiState.value = TvPairingUiState.NetworkError(err.message ?: "Sin conexión al reclamar sesión")
+                                        } else {
+                                            _uiState.value = TvPairingUiState.ServerError(err.message ?: "Error al reclamar la sesión")
+                                        }
+                                    }
+                                }
+                                return@launch
+                            }
+                        }
                     }
                 }.onFailure {
                     // Silently continue polling on transient network hiccup

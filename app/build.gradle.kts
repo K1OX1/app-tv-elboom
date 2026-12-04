@@ -16,8 +16,8 @@ android {
         applicationId = "cl.elboomlicanray.tvlauncher"
         minSdk = 26 // Android TV 8.0 Oreo (Soporte óptimo para hardware TV legado y moderno)
         targetSdk = 35
-        versionCode = 54
-        versionName = "1.0.54"
+        versionCode = 55
+        versionName = "1.0.55"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -39,8 +39,8 @@ android {
             signingConfig = signingConfigs.getByName("release")
         }
         release {
-            isMinifyEnabled = false
-            isShrinkResources = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -124,6 +124,9 @@ dependencies {
     // Firebase Cloud Messaging (FCM) - Actualización Instantánea en Tiempo Real
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
+
+    // Cliente HTTP OkHttp con CookieJar persistente
+    implementation(libs.okhttp)
 
     // Generador de Códigos QR Estándar ISO/IEC (ZXing)
     implementation(libs.zxing.core)

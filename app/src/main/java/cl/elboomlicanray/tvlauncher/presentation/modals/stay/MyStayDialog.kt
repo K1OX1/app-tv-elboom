@@ -1375,41 +1375,14 @@ private class VideoEndBridgeStay(private val ready: () -> Unit, private val erro
 @Composable
 internal fun FullScreenVideoOverlay(title: String, videoUrl: String, onClose: () -> Unit) {
     val context = LocalContext.current
-    val youtubeId = remember(videoUrl) { extractYoutubeVideoId(videoUrl) }
-    var routeResolved by remember(videoUrl) { mutableStateOf(false) }
-    LaunchedEffect(videoUrl) {
-        if (youtubeId != null && cl.elboomlicanray.tvlauncher.presentation.playback.VideoPreferences.useYouTubeApp(context)) {
-            cl.elboomlicanray.tvlauncher.presentation.home.MainActivityEvents.triggerReleaseDecoders()
-            for (pkg in listOf("com.google.android.youtube.tv", "com.google.android.youtube")) {
-                try {
-                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
-                        android.net.Uri.parse("https://www.youtube.com/watch?v=$youtubeId")).apply {
-                        setPackage(pkg)
-                    })
-                    onClose()
-                    return@LaunchedEffect
-                } catch (_: android.content.ActivityNotFoundException) {
-                    // Try the other official app, then the embedded player.
-                } catch (_: SecurityException) {
-                    // Some managed TVs prohibit opening another app.
-                }
-            }
-        }
-        if (youtubeId != null && cl.elboomlicanray.tvlauncher.presentation.playback.VideoPreferences.useYouTubeApp(context)) {
-            android.widget.Toast.makeText(context, "YouTube no está disponible. Abriendo el reproductor integrado.", android.widget.Toast.LENGTH_LONG).show()
-        }
-        routeResolved = true
-    }
-    if (!routeResolved) {
-        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-            Text("Abriendo video…", color = Color.White)
-        }
-        return
-    }
     val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(owner) {
         val events = cl.elboomlicanray.tvlauncher.presentation.home.MainActivityEvents
         events.videoOpen = true
+        events.triggerReleaseDecoders()
+        try {
+            coil.Coil.imageLoader(context).memoryCache?.clear()
+        } catch (_: Exception) {}
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) onClose()
         }
@@ -1425,16 +1398,34 @@ internal fun FullScreenVideoOverlay(title: String, videoUrl: String, onClose: ()
         var started by remember { mutableStateOf(false) }
         var failed by remember { mutableStateOf(false) }
         LaunchedEffect(started) {
-            if (!started) { kotlinx.coroutines.delay(45_000); failed = true }
+            if (!started) {
+                kotlinx.coroutines.delay(20_000)
+                if (!started) failed = true
+            }
         }
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             if (!failed) {
                 VideoSession(title, videoUrl, onClose, { started = true }, { failed = true })
-                if (!started) Text("$title · Abriendo video…", color = Color.White, fontSize = 18.sp)
+                if (!started) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            color = TvTokens.CyanNeon,
+                            strokeWidth = 3.dp,
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Text("$title · Cargando video…", color = Color.White, fontSize = 16.sp)
+                    }
+                }
             } else {
                 val retryFocus = remember { FocusRequester() }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("No se pudo reproducir $title", color = Color.White)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text("No se pudo reproducir $title", color = Color.White, fontSize = 18.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         androidx.tv.material3.Button(onClick = { attempt++ }, modifier = Modifier.focusRequester(retryFocus)) { Text("Reintentar") }
                         androidx.tv.material3.Button(onClick = onClose) { Text("Volver") }
@@ -1459,6 +1450,10 @@ private fun VideoSession(title: String, videoUrl: String, onClose: () -> Unit, o
     }
 
     val youtubeVideoId = remember(videoUrl) { extractYoutubeVideoId(videoUrl) }
+    val lowRamDevice = remember(context) {
+        cl.elboomlicanray.tvlauncher.presentation.playback.isLowMemoryTv(context)
+    }
+    val targetQuality = if (lowRamDevice) "medium" else "hd720"
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
     var exoPlayerInstance by remember { mutableStateOf<ExoPlayer?>(null) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -1491,15 +1486,30 @@ private fun VideoSession(title: String, videoUrl: String, onClose: () -> Unit, o
         }
     }
 
+    var isPaused by remember { mutableStateOf(false) }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .focusRequester(returnFocusRequester)
+            .focusable()
             .onPreviewKeyEvent { keyEvent ->
                 if (keyEvent.type == KeyEventType.KeyDown) {
                     when (keyEvent.key) {
                         Key.Back, Key.Escape -> {
                             onClose()
+                            true
+                        }
+                        Key.DirectionCenter, Key.Enter, Key.Spacebar -> {
+                            isPaused = !isPaused
+                            if (youtubeVideoId != null) {
+                                webViewInstance?.evaluateJavascript("togglePlayPause();", null)
+                            } else {
+                                exoPlayerInstance?.let { p -> if (p.isPlaying) p.pause() else p.play() }
+                            }
+                            feedbackAction = if (isPaused) "⏸ Pausado" else "▶ Reproduciendo"
+                            feedbackTrigger++
                             true
                         }
                         Key.DirectionRight -> {
@@ -1574,7 +1584,7 @@ private fun VideoSession(title: String, videoUrl: String, onClose: () -> Unit, o
                             var pos = player.getCurrentTime();
                             if ((state === 1 || state === 3) && pos === lastPosition) {
                                 if (!stalledSince) stalledSince = Date.now();
-                                if (Date.now() - stalledSince > 30000) {
+                                if (Date.now() - stalledSince > 15000) {
                                     window.AndroidHost.failed();
                                     stalledSince = Date.now();
                                 }
@@ -1594,14 +1604,23 @@ private fun VideoSession(title: String, videoUrl: String, onClose: () -> Unit, o
                                     'playsinline': 1,
                                     'fs': 0,
                                     'disablekb': 1,
+                                    'vq': '$targetQuality',
                                     'origin': 'https://elboom.cl'
                                 },
                                 events: {
                                     'onReady': function(e) {
                                         try {
+                                            e.target.setPlaybackQuality('$targetQuality');
                                             e.target.unMute();
                                             e.target.setVolume(100);
                                             e.target.playVideo();
+                                        } catch(err) {}
+                                    },
+                                    'onPlaybackQualityChange': function(e) {
+                                        try {
+                                            if (e.data === 'hd1080' || e.data === 'hd1440' || e.data === 'hd2160' || e.data === 'highres') {
+                                                e.target.setPlaybackQuality('$targetQuality');
+                                            }
                                         } catch(err) {}
                                     },
                                     'onError': function() { window.AndroidHost.failed(); },
@@ -1617,6 +1636,14 @@ private fun VideoSession(title: String, videoUrl: String, onClose: () -> Unit, o
                                     }
                                 }
                             });
+                        }
+
+                        function togglePlayPause() {
+                            try {
+                                if (!player || !player.getPlayerState) return;
+                                if (player.getPlayerState() === 1) player.pauseVideo();
+                                else player.playVideo();
+                            } catch(err) {}
                         }
 
                         function seekRelative(sec) {
@@ -1645,6 +1672,8 @@ private fun VideoSession(title: String, videoUrl: String, onClose: () -> Unit, o
                             resumeTimers()
                             loadUrl("about:blank")
                             clearHistory()
+                            clearCache(true)
+                            clearFormData()
                             removeAllViews()
                             (parent as? ViewGroup)?.removeView(this)
                             destroy()
@@ -1657,6 +1686,7 @@ private fun VideoSession(title: String, videoUrl: String, onClose: () -> Unit, o
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
+                        // Nunca usar LAYER_TYPE_HARDWARE sobre WebView en Android TV: duplica el FBO 1080p en VRAM
                         resumeTimers()
                         layoutParams = ViewGroup.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1672,8 +1702,13 @@ private fun VideoSession(title: String, videoUrl: String, onClose: () -> Unit, o
                             useWideViewPort = true
                             allowFileAccess = false
                             allowContentAccess = false
+                            databaseEnabled = false
+                            setGeolocationEnabled(false)
+                            setSupportZoom(false)
+                            builtInZoomControls = false
+                            displayZoomControls = false
                             mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                            cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
+                            cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
                         }
                         setBackgroundColor(android.graphics.Color.BLACK)
                         webChromeClient = WebChromeClient()

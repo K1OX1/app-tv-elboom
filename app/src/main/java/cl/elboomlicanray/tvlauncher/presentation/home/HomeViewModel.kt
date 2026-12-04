@@ -30,6 +30,7 @@ import java.util.Calendar
 import android.content.Context
 import cl.elboomlicanray.tvlauncher.data.helper.NetworkMonitor
 import cl.elboomlicanray.tvlauncher.data.helper.SmartDnsManager
+import cl.elboomlicanray.tvlauncher.data.security.PersistentCookieJar
 import cl.elboomlicanray.tvlauncher.data.security.TvDeviceSecurityManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Date
@@ -44,7 +45,8 @@ class HomeViewModel @Inject constructor(
     private val preferencesHelper: HotelPreferencesHelper,
     private val hotelTvRepository: HotelTvRepository,
     private val smartDnsManager: SmartDnsManager,
-    private val securityManager: TvDeviceSecurityManager
+    private val securityManager: TvDeviceSecurityManager,
+    private val persistentCookieJar: PersistentCookieJar
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -76,7 +78,12 @@ class HomeViewModel @Inject constructor(
 
     private var screensaverJob: Job? = null
     private var refreshJob: Job? = null
+    private var reconnectRetryJob: Job? = null
     private val SCREENSAVER_TIMEOUT_MS = 180_000L // 3 minutos de inactividad
+
+    private fun hasValidLocalSession(): Boolean {
+        return preferencesHelper.isUnitConfigured() && persistentCookieJar.hasValidSessionCookie()
+    }
 
     init {
         appLauncherHelper.onBeforeAppLaunch = {
@@ -141,11 +148,15 @@ class HomeViewModel @Inject constructor(
 
         viewModelScope.launch {
             NetworkMonitor.observeNetwork(context).collect { netStatus ->
+                val wasOffline = _uiState.value.connectionStatus.state == TvConnectionState.NO_INTERNET
                 _uiState.update { it.copy(networkStatus = netStatus) }
+                if (netStatus.isConnected && wasOffline && !_uiState.value.isPairingScreenVisible && hasValidLocalSession()) {
+                    refreshHotelAndWeatherData()
+                }
             }
         }
 
-        if (!securityManager.isPaired() && !preferencesHelper.hasConfiguredUnitAndToken()) {
+        if (!hasValidLocalSession()) {
             _uiState.update {
                 it.copy(
                     isPairingScreenVisible = true,
@@ -204,7 +215,8 @@ class HomeViewModel @Inject constructor(
         refreshJob?.cancel()
         val unit = preferencesHelper.getConfiguredUnit()
 
-        if (!securityManager.isPaired() && !preferencesHelper.hasConfiguredUnitAndToken()) {
+        if (!hasValidLocalSession()) {
+            reconnectRetryJob?.cancel()
             _uiState.update {
                 it.copy(
                     isPairingScreenVisible = true,
@@ -225,6 +237,7 @@ class HomeViewModel @Inject constructor(
             val stayResult = hotelTvRepository.fetchHotelStayData()
             stayResult.fold(
                 onSuccess = { stayInfo ->
+                    reconnectRetryJob?.cancel()
                     val activeUnit = preferencesHelper.getConfiguredUnit()
                     // Sanitización quirúrgica de privacidad de huéspedes
                     val sanitizedStay = if (!stayInfo.isOccupied) {
@@ -250,7 +263,7 @@ class HomeViewModel @Inject constructor(
                                 unitId = activeUnit.id,
                                 unitName = activeUnit.name,
                                 message = "Conectado a elboom.cl",
-                                detail = "${activeUnit.name} · Token Válido · Sincronización en vivo",
+                                detail = "${activeUnit.name} · Sesión Segura · Sincronización en vivo",
                                 httpCode = 200,
                                 lastVerifiedTimestamp = System.currentTimeMillis()
                             )
@@ -260,52 +273,25 @@ class HomeViewModel @Inject constructor(
                 onFailure = { error ->
                     val nowMs = System.currentTimeMillis()
                     if (error is AuthTokenException) {
-                        // Limpieza inmediata de sesión y datos de huéspedes al detectar revocación
-                        securityManager.clearSession()
-                        preferencesHelper.clearCabinConfiguration()
-                        _uiState.update {
-                            it.copy(
-                                isPairingScreenVisible = true,
-                                guestStay = cl.elboomlicanray.tvlauncher.domain.model.GuestStayInfo(),
-                                connectionStatus = ConnectionStatusInfo(
-                                    state = TvConnectionState.AUTH_ERROR,
-                                    unitId = unit.id,
-                                    unitName = unit.name,
-                                    message = "Sesión Revocada o No Autorizada",
-                                    detail = error.message ?: "El televisor no tiene una sesión autorizada.",
-                                    httpCode = 401,
-                                    lastVerifiedTimestamp = nowMs
-                                )
-                            )
-                        }
-                    } else if (error is NetworkOfflineException) {
-                        _uiState.update {
-                            it.copy(
-                                connectionStatus = ConnectionStatusInfo(
-                                    state = TvConnectionState.NO_INTERNET,
-                                    unitId = unit.id,
-                                    unitName = unit.name,
-                                    message = "Sin conexión a internet",
-                                    detail = "No se puede contactar con elboom.cl. Revisa tu conexión de red.",
-                                    httpCode = 0,
-                                    lastVerifiedTimestamp = nowMs
-                                )
-                            )
-                        }
+                        // ÚNICAMENTE en HTTP 401: limpiar unitId y cookie y volver a pantalla QR
+                        reconnectRetryJob?.cancel()
+                        handleUnauthorizedSession(error.message)
                     } else {
+                        // Error de red / timeout / DNS / 5xx / 429: NO borrar unitId ni cookie; reintentar cada pocos segundos
                         _uiState.update {
                             it.copy(
                                 connectionStatus = ConnectionStatusInfo(
                                     state = TvConnectionState.NO_INTERNET,
                                     unitId = unit.id,
                                     unitName = unit.name,
-                                    message = "Sin conexión a internet",
-                                    detail = error.message ?: "Error de comunicación con el servidor.",
+                                    message = "Reconectando...",
+                                    detail = error.message ?: "Esperando conexión con elboom.cl. Reintentando automáticamente...",
                                     httpCode = 0,
                                     lastVerifiedTimestamp = nowMs
                                 )
                             )
                         }
+                        scheduleReconnectRetry()
                     }
                 }
             )
@@ -363,7 +349,7 @@ class HomeViewModel @Inject constructor(
                 val hour = cal.get(Calendar.HOUR_OF_DAY)
                 val min = cal.get(Calendar.MINUTE)
                 val isTurnaround = (hour in 11..14) || (hour == 10 && min >= 45) || (hour == 15 && min <= 15)
-                val intervalMs = if (isTurnaround) 45_000L else 180_000L
+                val intervalMs = if (isTurnaround) 20_000L else 30_000L
                 delay(intervalMs)
                 refreshHotelAndWeatherData(periodic = true)
             }
@@ -531,9 +517,19 @@ class HomeViewModel @Inject constructor(
         val task = state.guestStay.cleaningInfo.readyToken
         if (task.isBlank()) return
         cleaningRequest = viewModelScope.launch {
-            val ok = hotelTvRepository.markCleaningReady(state.configuredUnit.id, task)
-            android.widget.Toast.makeText(context, if (ok) "Aseo confirmado" else "No se pudo confirmar el aseo", android.widget.Toast.LENGTH_SHORT).show()
-            refreshHotelAndWeatherData()
+            val result = hotelTvRepository.markCleaningReady(state.configuredUnit.id, task)
+            result.onSuccess { ok ->
+                android.widget.Toast.makeText(
+                    context,
+                    if (ok) "Aseo confirmado" else "No se pudo confirmar el aseo",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+                refreshHotelAndWeatherData()
+            }.onFailure { error ->
+                if (error is AuthTokenException) {
+                    handleUnauthorizedSession(error.message)
+                }
+            }
         }
     }
 
@@ -603,19 +599,7 @@ class HomeViewModel @Inject constructor(
         )
         result.onFailure { error ->
             if (error is AuthTokenException) {
-                _uiState.update {
-                    it.copy(
-                        connectionStatus = ConnectionStatusInfo(
-                            state = TvConnectionState.AUTH_ERROR,
-                            unitId = it.configuredUnit.id,
-                            unitName = it.configuredUnit.name,
-                            message = "Token Inválido o Modificado",
-                            detail = error.message ?: "Se requiere un Token válido.",
-                            httpCode = 401,
-                            lastVerifiedTimestamp = System.currentTimeMillis()
-                        )
-                    )
-                }
+                handleUnauthorizedSession(error.message)
             }
         }
         return result
@@ -689,7 +673,7 @@ class HomeViewModel @Inject constructor(
 
     fun closeInitialSetupDialog() {
         // Solo permite cerrar si ya hay una configuración válida previa
-        if (preferencesHelper.hasConfiguredUnitAndToken()) {
+        if (hasValidLocalSession() || preferencesHelper.hasConfiguredUnitAndToken()) {
             _uiState.update { it.copy(isInitialSetupDialogOpen = false) }
         }
     }
@@ -725,10 +709,50 @@ class HomeViewModel @Inject constructor(
     }
 
     /**
+     * Programa un reintento automático cada 5 segundos cuando hay fallo de red, DNS, timeout o 5xx/429.
+     * Nunca borra unitId ni la cookie durante fallos de conectividad.
+     */
+    private fun scheduleReconnectRetry() {
+        if (reconnectRetryJob?.isActive == true) return
+        reconnectRetryJob = viewModelScope.launch {
+            delay(5_000L)
+            if (!_uiState.value.isPairingScreenVisible && hasValidLocalSession()) {
+                refreshHotelAndWeatherData(periodic = false)
+            }
+        }
+    }
+
+    /**
+     * Limpia unitId y la cookie elboom_tv_device ÚNICAMENTE tras recibir HTTP 401 o desvinculación manual.
+     */
+    private fun handleUnauthorizedSession(reason: String?) {
+        reconnectRetryJob?.cancel()
+        persistentCookieJar.clearHotelTvCookies()
+        preferencesHelper.clearCabinConfiguration()
+        val unit = preferencesHelper.getConfiguredUnit()
+        _uiState.update {
+            it.copy(
+                isPairingScreenVisible = true,
+                guestStay = cl.elboomlicanray.tvlauncher.domain.model.GuestStayInfo(),
+                connectionStatus = ConnectionStatusInfo(
+                    state = TvConnectionState.AUTH_ERROR,
+                    unitId = unit.id,
+                    unitName = unit.name,
+                    message = "Sesión Revocada o No Autorizada",
+                    detail = reason ?: "El televisor no tiene una sesión autorizada.",
+                    httpCode = 401,
+                    lastVerifiedTimestamp = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    /**
      * Desvincula el televisor, borra la sesión cifrada y muestra inmediatamente la pantalla de emparejamiento con QR.
      */
     fun unpairAndStartPairing() {
-        securityManager.clearSession()
+        reconnectRetryJob?.cancel()
+        persistentCookieJar.clearHotelTvCookies()
         preferencesHelper.clearCabinConfiguration()
         val configuredUnit = preferencesHelper.getConfiguredUnit()
         _uiState.update {

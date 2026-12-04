@@ -54,7 +54,11 @@ fun PaymentDialog(
     var isVisible by remember { mutableStateOf(false) }
 
     val clpFormatter = remember { NumberFormat.getIntegerInstance(Locale("es", "CL")) }
-    val formattedBalance = "$${clpFormatter.format(stay.balance)} CLP"
+    val formattedBalance = if (stay.balance > 0L) {
+        "$${clpFormatter.format(stay.balance)} CLP"
+    } else {
+        stay.balanceMessage.ifBlank { "Pendiente de pago" }
+    }
 
     LaunchedEffect(Unit) {
         isVisible = true

@@ -112,7 +112,7 @@ class HotelPreferencesHelper @Inject constructor(
     }
 
     fun isUnitConfigured(): Boolean {
-        return prefs.contains(KEY_UNIT_ID)
+        return prefs.contains(KEY_UNIT_ID) && prefs.getInt(KEY_UNIT_ID, 0) > 0
     }
 
     /**
@@ -120,7 +120,7 @@ class HotelPreferencesHelper @Inject constructor(
      * CERO TOKENS QUEMADOS: Si no hay token guardado localmente, retorna false obligando a la configuración inicial.
      */
     fun hasConfiguredUnitAndToken(): Boolean {
-        return prefs.contains(KEY_UNIT_ID) && getUnitToken().isNotBlank()
+        return isUnitConfigured() && getUnitToken().isNotBlank()
     }
 
     fun getConfiguredUnitId(): Int {
@@ -128,7 +128,7 @@ class HotelPreferencesHelper @Inject constructor(
     }
 
     fun setConfiguredUnitId(unitId: Int) {
-        prefs.edit().putInt(KEY_UNIT_ID, unitId).apply()
+        prefs.edit().putInt(KEY_UNIT_ID, unitId).commit()
     }
 
     fun getConfiguredUnit(): AccommodationUnit {
