@@ -97,6 +97,51 @@ class VideoPlayerActivity : Activity() {
     private var activeFallbackYoutubeId: String? = null
     private var activeTitle: String = "Video Tour"
 
+    // Watchdog anti-congelamiento inicial (si los primeros segundos de un stream DASH se traban)
+    private var lastWatchdogPosMs: Long = -1L
+    private var startupStallStrikes: Int = 0
+    private var startupNudged: Boolean = false
+    private val startupWatchdogRunnable = object : Runnable {
+        override fun run() {
+            if (isDestroyedFlag || isFinishing) return
+            val player = exoPlayer ?: return
+            if (!player.playWhenReady) {
+                mainHandler.postDelayed(this, 1200L)
+                return
+            }
+            val pos = player.currentPosition
+            // Si ya avanzó más de 2.5s con fluidez, desactivar watchdog (0% overhead)
+            if (pos >= 2500L) {
+                return
+            }
+            val state = player.playbackState
+            if (state == Player.STATE_READY || state == Player.STATE_BUFFERING) {
+                if (lastWatchdogPosMs >= 0L && pos <= lastWatchdogPosMs + 60L) {
+                    startupStallStrikes++
+                    if (startupStallStrikes >= 2) {
+                        if (!startupNudged) {
+                            // Nudge automático limpio (alinea decoder y PTS sin intervención del usuario)
+                            startupNudged = true
+                            startupStallStrikes = 0
+                            Log.w(TAG, "Watchdog: video congelado al inicio (${pos}ms), aplicando seek de recuperación")
+                            player.seekTo(maxOf(pos + 500L, 650L))
+                            player.play()
+                        } else {
+                            // Si sigue congelado tras el nudge, pasar automáticamente al siguiente candidato
+                            Log.w(TAG, "Watchdog: video sigue detenido tras nudge, cambiando al siguiente candidato")
+                            startCandidateAt(currentCandidateIndex + 1)
+                            return
+                        }
+                    }
+                } else {
+                    startupStallStrikes = 0
+                }
+                lastWatchdogPosMs = pos
+            }
+            mainHandler.postDelayed(this, 1100L)
+        }
+    }
+
     @Volatile
     private var isDestroyedFlag = false
 
@@ -274,6 +319,11 @@ class VideoPlayerActivity : Activity() {
     }
 
     private fun releaseExoPlayerAndView() {
+        mainHandler.removeCallbacks(startupWatchdogRunnable)
+        lastWatchdogPosMs = -1L
+        startupStallStrikes = 0
+        startupNudged = false
+
         try {
             playerView?.player = null
             playerView?.let { pv -> (pv.parent as? ViewGroup)?.removeView(pv) }
@@ -395,7 +445,9 @@ class VideoPlayerActivity : Activity() {
                             .createMediaSource(MediaItem.fromUri(candidate.videoUrl))
                         val audioSource = ProgressiveMediaSource.Factory(httpFactory)
                             .createMediaSource(MediaItem.fromUri(candidate.audioUrl))
-                        setMediaSource(MergingMediaSource(videoSource, audioSource))
+                        // adjustPeriodTimeOffsets = true y clipDurations = true alinean PTS inicial
+                        // entre video y audio DASH de YouTube para evitar freeze en los primeros segundos
+                        setMediaSource(MergingMediaSource(true, true, videoSource, audioSource))
                     }
                     candidate.isHls || candidate.videoUrl.contains(".m3u8", ignoreCase = true) -> {
                         val hlsSource = HlsMediaSource.Factory(httpFactory)
@@ -437,6 +489,12 @@ class VideoPlayerActivity : Activity() {
                 playWhenReady = true
             }
             exoPlayer = player
+            // Activar watchdog liviano solo para los primeros segundos de arranque
+            mainHandler.removeCallbacks(startupWatchdogRunnable)
+            lastWatchdogPosMs = -1L
+            startupStallStrikes = 0
+            startupNudged = false
+            mainHandler.postDelayed(startupWatchdogRunnable, 1300L)
 
             val pv = PlayerView(this).apply {
                 this.player = player

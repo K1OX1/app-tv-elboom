@@ -240,6 +240,46 @@ fun TvIcon(
                 }
                 drawPath(path, color, style = stroke)
             }
+            "chevron_left" -> {
+                val path = Path().apply {
+                    moveTo(w * 0.65f, h * 0.25f)
+                    lineTo(w * 0.35f, h * 0.50f)
+                    lineTo(w * 0.65f, h * 0.75f)
+                }
+                drawPath(path, color, style = stroke)
+            }
+            "play" -> {
+                val path = Path().apply {
+                    moveTo(w * 0.28f, h * 0.18f)
+                    lineTo(w * 0.80f, h * 0.50f)
+                    lineTo(w * 0.28f, h * 0.82f)
+                    close()
+                }
+                drawPath(path, color, style = stroke)
+            }
+            "star", "gallery" -> {
+                val corner = CornerRadius(4f, 4f)
+                drawRoundRect(color, Offset(w * 0.14f, h * 0.20f), Size(w * 0.72f, h * 0.60f), corner, stroke)
+                val path = Path().apply {
+                    moveTo(w * 0.18f, h * 0.72f)
+                    lineTo(w * 0.42f, h * 0.48f)
+                    lineTo(w * 0.60f, h * 0.64f)
+                    lineTo(w * 0.72f, h * 0.54f)
+                    lineTo(w * 0.84f, h * 0.72f)
+                }
+                drawPath(path, color, style = stroke)
+                drawCircle(color, radius = w * 0.06f, center = Offset(w * 0.66f, h * 0.36f))
+            }
+            "chat", "whatsapp" -> {
+                val corner = CornerRadius(5f, 5f)
+                drawRoundRect(color, Offset(w * 0.15f, h * 0.20f), Size(w * 0.70f, h * 0.50f), corner, stroke)
+                val tail = Path().apply {
+                    moveTo(w * 0.28f, h * 0.70f)
+                    lineTo(w * 0.20f, h * 0.84f)
+                    lineTo(w * 0.44f, h * 0.70f)
+                }
+                drawPath(tail, color, style = stroke)
+            }
             "external" -> {
                 // Flecha externa ↗
                 val path = Path().apply {

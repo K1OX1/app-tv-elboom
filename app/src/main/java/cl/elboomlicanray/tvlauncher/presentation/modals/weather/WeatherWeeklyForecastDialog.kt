@@ -179,16 +179,16 @@ fun WeatherWeeklyForecastDialog(
                         colors = ButtonDefaults.colors(
                             containerColor = Color.White.copy(alpha = 0.14f),
                             contentColor = Color.White,
-                            focusedContainerColor = Color.White,
-                            focusedContentColor = Color(0xFF0F172A)
+                            focusedContainerColor = Color(0xFF00E5FF),
+                            focusedContentColor = Color(0xFF030712)
                         ),
                         border = ButtonDefaults.border(
                             border = Border(
-                                border = androidx.compose.foundation.BorderStroke(1.2.dp, Color.White.copy(alpha = 0.35f)),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
                                 shape = RoundedCornerShape(20.dp)
                             ),
                             focusedBorder = Border(
-                                border = androidx.compose.foundation.BorderStroke(2.dp, Color.White),
+                                border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFF00E5FF)),
                                 shape = RoundedCornerShape(20.dp)
                             )
                         ),

@@ -232,8 +232,17 @@ fun PersistentLiveTvFrame(
                 label = "tv_placeholder_fade"
             )
             if (placeholderAlpha > 0.01f) {
+                val placeholderReq = remember(context) {
+                    coil.request.ImageRequest.Builder(context)
+                        .data("https://images.unsplash.com/photo-1506744038136-46273834b3fb?q=80&w=640&auto=format&fit=crop")
+                        .size(640, 360)
+                        .precision(coil.size.Precision.INEXACT)
+                        .bitmapConfig(android.graphics.Bitmap.Config.RGB_565)
+                        .crossfade(false)
+                        .build()
+                }
                 AsyncImage(
-                    model = "https://images.unsplash.com/photo-1506744038136-46273834b3fb?q=80&w=1280&auto=format&fit=crop",
+                    model = placeholderReq,
                     contentDescription = null,
                     modifier = Modifier
                         .fillMaxSize()

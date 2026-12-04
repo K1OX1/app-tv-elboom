@@ -146,18 +146,20 @@ fun OtaUpdateDialog(
                         Button(
                             onClick = onConfirmUpdate,
                             colors = ButtonDefaults.colors(
-                                containerColor = TvTokens.CyanNeon.copy(alpha = 0.2f),
-                                focusedContainerColor = TvTokens.CyanNeon
+                                containerColor = TvTokens.CyanNeon.copy(alpha = 0.22f),
+                                focusedContainerColor = TvTokens.CyanNeon,
+                                contentColor = Color.White,
+                                focusedContentColor = Color(0xFF030712)
                             ),
                             border = ButtonDefaults.border(
                                 focusedBorder = Border(
-                                    border = androidx.compose.foundation.BorderStroke(2.dp, Color.White),
+                                    border = androidx.compose.foundation.BorderStroke(1.5.dp, TvTokens.CyanNeon),
                                     shape = RoundedCornerShape(10.dp)
                                 )
                             ),
                             shape = ButtonDefaults.shape(RoundedCornerShape(10.dp))
                         ) {
-                            Text(text = "Actualizar Ahora", color = Color.White, fontWeight = FontWeight.Bold)
+                            Text(text = "Actualizar Ahora", fontWeight = FontWeight.Bold)
                         }
                     }
                 }

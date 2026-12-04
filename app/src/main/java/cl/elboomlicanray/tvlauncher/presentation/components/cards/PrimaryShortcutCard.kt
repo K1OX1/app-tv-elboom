@@ -114,15 +114,15 @@ fun PrimaryShortcutCard(
         ),
         colors = CardDefaults.colors(
             containerColor = Color(0xCC0B1424),
-            focusedContainerColor = Color(0xF0101F38)
+            focusedContainerColor = Color(0xF00E223D)
         ),
         border = CardDefaults.border(
             border = Border(
-                border = BorderStroke(1.dp, Color(0x22FFFFFF)),
+                border = BorderStroke(1.dp, Color(0x20FFFFFF)),
                 shape = cardShape
             ),
             focusedBorder = Border(
-                border = BorderStroke(2.dp, Color.White),
+                border = BorderStroke(1.5.dp, TvTokens.CyanNeon.copy(alpha = 0.78f)),
                 shape = cardShape
             )
         )
@@ -140,8 +140,8 @@ fun PrimaryShortcutCard(
                         if (isFocused) {
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color(0x33FFFFFF),
-                                    Color(0x0A00E5FF),
+                                    Color(0x3000E5FF),
+                                    Color(0x1400E5FF),
                                     Color.Transparent
                                 )
                             )

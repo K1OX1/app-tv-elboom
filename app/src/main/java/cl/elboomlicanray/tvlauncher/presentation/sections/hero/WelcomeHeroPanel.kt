@@ -151,14 +151,24 @@ fun WelcomeHeroPanel(
                 heroShape
             )
     ) {
-        // 1. Fotografía real de cabaña alineada a la derecha
+        // 1. Fotografía real de cabaña alineada a la derecha (decodificada a 720x420 RGB_565)
+        val context = androidx.compose.ui.platform.LocalContext.current
         val photoModel = if (!cabinImageUrl.isNullOrBlank() && !cabinImageUrl.contains("postimg.cc")) {
             cabinImageUrl
         } else {
             R.drawable.bg_cabana
         }
+        val heroPhotoRequest = remember(photoModel) {
+            coil.request.ImageRequest.Builder(context)
+                .data(photoModel)
+                .size(720, 420)
+                .precision(coil.size.Precision.INEXACT)
+                .bitmapConfig(android.graphics.Bitmap.Config.RGB_565)
+                .crossfade(false)
+                .build()
+        }
         AsyncImage(
-            model = photoModel,
+            model = heroPhotoRequest,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alignment = Alignment.CenterEnd,

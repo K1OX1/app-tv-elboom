@@ -23,7 +23,13 @@ fun isLowMemoryTv(context: Context): Boolean {
     }
 }
 
-/** Budgets cover compressed samples, not codec surfaces or the entire process. */
+/**
+ * Crea un ExoPlayer optimizado para Android TV / TV Boxes (1-2 GB RAM):
+ * - En `preview = true` (Live TV miniatura en Home): límite estricto 480p 30fps / 3 MB.
+ * - En `preview = false` (Video Tour Full HD): `prioritizeTimeOverSizeThresholds = true`
+ *   y `bufferForPlaybackMs = 600ms` para arranque instantáneo sin inanición de audio/video
+ *   en `MergingMediaSource` (causa común de congelamiento en los primeros segundos).
+ */
 @OptIn(UnstableApi::class)
 fun createTvPlayer(context: Context, preview: Boolean = false): ExoPlayer {
     val app = context.applicationContext
@@ -36,16 +42,33 @@ fun createTvPlayer(context: Context, preview: Boolean = false): ExoPlayer {
             .setPreferredAudioLanguage("spa")
             .build()
     }
+
+    val loadControl = if (preview) {
+        DefaultLoadControl.Builder()
+            .setBufferDurationsMs(4_000, 10_000, 1_200, 2_500)
+            .setTargetBufferBytes(3 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(0, false)
+            .build()
+    } else {
+        DefaultLoadControl.Builder()
+            // Arranque ultra-rápido (600ms) y tope por tiempo (10s baja RAM / 16s normal)
+            // para evitar que el video llene el byte-cap y congele el audio al inicio de MergingMediaSource
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 2_500,
+                /* maxBufferMs = */ if (lowMemory) 10_000 else 16_000,
+                /* bufferForPlaybackMs = */ 600,
+                /* bufferForPlaybackAfterRebufferMs = */ 1_200
+            )
+            .setTargetBufferBytes(C.LENGTH_UNSET)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .setBackBuffer(0, false)
+            .build()
+    }
+
     return ExoPlayer.Builder(app, DefaultRenderersFactory(app).setEnableDecoderFallback(true))
         .setTrackSelector(selector)
-        .setLoadControl(
-            DefaultLoadControl.Builder()
-                .setBufferDurationsMs(4_000, if (lowMemory) 12_000 else 16_000, 1_200, 2_500)
-                .setTargetBufferBytes((if (preview) 3 else if (lowMemory) 6 else 12) * 1024 * 1024)
-                .setPrioritizeTimeOverSizeThresholds(false)
-                .setBackBuffer(0, false)
-                .build()
-        )
+        .setLoadControl(loadControl)
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)

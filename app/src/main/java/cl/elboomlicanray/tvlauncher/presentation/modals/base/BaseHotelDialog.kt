@@ -139,14 +139,23 @@ fun BaseHotelDialog(
                     Button(
                         onClick = onDismiss,
                         modifier = Modifier
-                            .focusRequester(closeFocusRequester)
-                            .border(1.2.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                            .focusRequester(closeFocusRequester),
                         shape = ButtonDefaults.shape(shape = RoundedCornerShape(12.dp)),
                         colors = ButtonDefaults.colors(
-                            containerColor = Color.White.copy(alpha = 0.14f),
+                            containerColor = Color.White.copy(alpha = 0.12f),
                             contentColor = Color.White,
-                            focusedContainerColor = TvTokens.CyanBrand,
-                            focusedContentColor = Color.Black
+                            focusedContainerColor = TvTokens.CyanNeon,
+                            focusedContentColor = Color(0xFF030712)
+                        ),
+                        border = ButtonDefaults.border(
+                            border = androidx.tv.material3.Border(
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                shape = RoundedCornerShape(12.dp)
+                            ),
+                            focusedBorder = androidx.tv.material3.Border(
+                                border = androidx.compose.foundation.BorderStroke(1.5.dp, TvTokens.CyanNeon),
+                                shape = RoundedCornerShape(12.dp)
+                            )
                         ),
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)
                     ) {

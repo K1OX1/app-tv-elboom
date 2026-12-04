@@ -20,11 +20,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -34,6 +31,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -95,21 +93,22 @@ fun AppleTvAppCard(
     val isFocused by interactionSource.collectIsFocusedAsState()
 
     val scale by animateFloatAsState(
-        targetValue = if (isFocused) 1.10f else 1.0f,
+        targetValue = if (isFocused) 1.07f else 1.0f,
         animationSpec = spring(
-            dampingRatio = 0.76f,
-            stiffness = 380f
+            dampingRatio = 0.84f,
+            stiffness = 440f
         ),
         label = "appletv_scale"
     )
 
-    val elevation by animateFloatAsState(
-        targetValue = if (isFocused) 16f else 2f,
+    val liftPx = with(LocalDensity.current) { (-3.5).dp.toPx() }
+    val cardLift by animateFloatAsState(
+        targetValue = if (isFocused) liftPx else 0f,
         animationSpec = spring(
-            dampingRatio = 0.8f,
-            stiffness = 380f
+            dampingRatio = 0.84f,
+            stiffness = 440f
         ),
-        label = "appletv_elevation"
+        label = "appletv_lift"
     )
 
     val shape = remember { RoundedCornerShape(18.dp) }
@@ -121,6 +120,7 @@ fun AppleTvAppCard(
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
+                translationY = cardLift
                 clip = false
             }
             .focusable(interactionSource = interactionSource)
@@ -129,41 +129,18 @@ fun AppleTvAppCard(
                 indication = null,
                 onClick = onClick
             )
-            // Padding generoso para que el resplandor de foco y escala NUNCA se corten
+            // Padding generoso para que la escala NUNCA se corte
             .padding(horizontal = 4.dp, vertical = 6.dp)
     ) {
-        // Cápsula de la Tarjeta con Proporción 16:10 y Resplandor 360°
+        // Cápsula de la Tarjeta con efecto celeste GPU (sin sombra costosa ni borde blanco)
         Box(
             modifier = Modifier
                 .width(cardWidth)
                 .height(cardHeight)
-                .then(
-                    if (isFocused) {
-                        Modifier.drawBehind {
-                            drawRoundRect(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        Color.White.copy(alpha = 0.40f),
-                                        Color(0x3538BDF8),
-                                        Color.Transparent
-                                    ),
-                                    center = center,
-                                    radius = size.maxDimension * 0.85f
-                                ),
-                                cornerRadius = CornerRadius(18.dp.toPx(), 18.dp.toPx())
-                            )
-                        }
-                    } else Modifier
-                )
-                .shadow(
-                    elevation = elevation.dp,
-                    shape = shape,
-                    spotColor = if (isFocused) Color.White.copy(alpha = 0.45f) else Color.Black.copy(alpha = 0.5f)
-                )
                 .background(Color(0xFF1E293B), shape = shape)
                 .border(
-                    width = if (isFocused) 2.5.dp else 1.dp,
-                    color = if (isFocused) Color.White else Color.White.copy(alpha = 0.18f),
+                    width = if (isFocused) 2.dp else 1.dp,
+                    color = if (isFocused) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.16f),
                     shape = shape
                 ),
             contentAlignment = Alignment.Center
@@ -251,12 +228,12 @@ fun AppleTvAppCard(
 
         Spacer(modifier = Modifier.height(7.dp))
 
-        // Nombre de la App centrado debajo (estilo Apple TV tvOS)
+        // Nombre de la App centrado debajo
         Text(
             text = app.name,
             fontSize = 12.sp,
             fontWeight = if (isFocused) FontWeight.ExtraBold else FontWeight.Medium,
-            color = if (isFocused) Color.White else Color.White.copy(alpha = 0.70f),
+            color = if (isFocused) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.72f),
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

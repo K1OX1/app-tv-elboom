@@ -19,8 +19,13 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
+import android.graphics.Bitmap
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.platform.LocalDensity
+import coil.request.ImageRequest
+import coil.size.Precision
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.spring
@@ -184,15 +189,14 @@ fun TouristGuideDialog(
         carouselListState.scrollToItem(0)
     }
 
+    // Debounce del fondo panorámico (150ms) para que al desplazarse rápido entre tarjetas
+    // el carrusel corra a 60 FPS sin decodificar múltiples fondos HD intermedios
+    var displayedBgAttraction by remember(allAttractions) {
+        mutableStateOf(allAttractions.firstOrNull() ?: DEFAULT_OFFICIAL_ATTRACTIONS.first())
+    }
     LaunchedEffect(selectedAttraction.id) {
-        val idx = filteredAttractions.indexOfFirst { it.id == selectedAttraction.id }
-        if (idx >= 0) {
-            val firstVisible = carouselListState.firstVisibleItemIndex
-            val visibleCount = carouselListState.layoutInfo.visibleItemsInfo.size
-            if (visibleCount > 0 && (idx < firstVisible || idx >= firstVisible + visibleCount)) {
-                carouselListState.animateScrollToItem(maxOf(0, idx - 1))
-            }
-        }
+        delay(150)
+        displayedBgAttraction = selectedAttraction
     }
 
     // Estado del reproductor de video a pantalla completa
@@ -268,70 +272,69 @@ fun TouristGuideDialog(
                     )
                 } else {
                     // =========================================================================
-                    // 1. FOTOGRAFÍA PANORÁMICA DE FONDO A PANTALLA COMPLETA (CINEMATOGRÁFICA)
+                    // 1. FOTOGRAFÍA PANORÁMICA DE FONDO (UNA SOLA CAPA + CROSSFADE NATIVO COIL)
                     // =========================================================================
-                val backgroundModel = remember(selectedAttraction) {
-                    getAttractionBackground(selectedAttraction)
+                val backgroundModel = remember(displayedBgAttraction.id) {
+                    getAttractionBackground(displayedBgAttraction)
                 }
+                val bgRequest = remember(backgroundModel) {
+                    ImageRequest.Builder(context)
+                        .data(backgroundModel)
+                        .size(1280, 720)
+                        .precision(Precision.INEXACT)
+                        .bitmapConfig(Bitmap.Config.RGB_565)
+                        .crossfade(180)
+                        .build()
+                }
+                AsyncImage(
+                    model = bgRequest,
+                    contentDescription = displayedBgAttraction.name,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.Center,
+                    modifier = Modifier.fillMaxSize()
+                )
 
-                Crossfade(
-                    targetState = backgroundModel,
-                    animationSpec = tween(durationMillis = 260),
-                    label = "BackgroundImageCrossfade"
-                ) { bgModel ->
-                    AsyncImage(
-                        model = bgModel,
-                        contentDescription = selectedAttraction.name,
-                        contentScale = ContentScale.Crop,
-                        alignment = Alignment.Center,
-                        modifier = Modifier.fillMaxSize()
+                // =========================================================================
+                // 2. DEGRADADOS OSCUROS MEMORIZADOS (0% RE-ASIGNACIÓN DE SHADERS AL NAVEGAR)
+                // =========================================================================
+                val leftScrimBrush = remember {
+                    Brush.horizontalGradient(
+                        0.00f to Color.Black.copy(alpha = 0.62f),
+                        0.26f to Color.Black.copy(alpha = 0.38f),
+                        0.45f to Color.Black.copy(alpha = 0.12f),
+                        0.60f to Color.Transparent
+                    )
+                }
+                val topScrimBrush = remember {
+                    Brush.verticalGradient(
+                        0.0f to Color.Black.copy(alpha = 0.65f),
+                        0.5f to Color.Black.copy(alpha = 0.22f),
+                        1.0f to Color.Transparent
+                    )
+                }
+                val bottomScrimBrush = remember {
+                    Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.40f to Color.Black.copy(alpha = 0.45f),
+                        1.0f to Color.Black.copy(alpha = 0.88f)
                     )
                 }
 
-                // =========================================================================
-                // 2. DEGRADADOS OSCUROS SUTILES PARA LEGIBILIDAD ÓPTIMA SIN OPACAR EL PAISAJE
-                // =========================================================================
-                // Scrim lateral izquierdo para bloque de textos, títulos y datos (sutil y natural)
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                0.00f to Color.Black.copy(alpha = 0.62f),
-                                0.26f to Color.Black.copy(alpha = 0.38f),
-                                0.45f to Color.Black.copy(alpha = 0.12f),
-                                0.60f to Color.Transparent
-                            )
-                        )
-                )
+                Box(modifier = Modifier.fillMaxSize().background(leftScrimBrush))
 
-                // Scrim superior para cabecera, filtros y botón cerrar
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(100.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                0.0f to Color.Black.copy(alpha = 0.65f),
-                                0.5f to Color.Black.copy(alpha = 0.22f),
-                                1.0f to Color.Transparent
-                            )
-                        )
+                        .background(topScrimBrush)
                 )
 
-                // Scrim inferior para franja de miniaturas
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(155.dp)
                         .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                0.0f to Color.Transparent,
-                                0.40f to Color.Black.copy(alpha = 0.45f),
-                                1.0f to Color.Black.copy(alpha = 0.88f)
-                            )
-                        )
+                        .background(bottomScrimBrush)
                 )
 
                 // =========================================================================
@@ -383,34 +386,30 @@ fun TouristGuideDialog(
                                 val isSelected = catKey == selectedFilter
                                 val interactionSource = remember { MutableInteractionSource() }
                                 val isFocused by interactionSource.collectIsFocusedAsState()
+                                val pillScale by animateFloatAsState(
+                                    targetValue = if (isFocused) 1.05f else 1.0f,
+                                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 440f),
+                                    label = "filter_pill_scale"
+                                )
 
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .graphicsLayer {
-                                            val scale = if (isFocused) 1.06f else 1.0f
-                                            scaleX = scale
-                                            scaleY = scale
+                                            scaleX = pillScale
+                                            scaleY = pillScale
                                         }
                                         .clip(RoundedCornerShape(50))
                                         .background(
                                             when {
                                                 isFocused -> Color(0xFF00E5FF)
-                                                isSelected -> Color.White.copy(alpha = 0.16f)
+                                                isSelected -> Color(0x2E00E5FF)
                                                 else -> Color.Transparent
                                             }
                                         )
                                         .border(
-                                            width = when {
-                                                isFocused -> 2.dp
-                                                isSelected -> 1.dp
-                                                else -> 0.dp
-                                            },
-                                            color = when {
-                                                isFocused -> Color.White
-                                                isSelected -> Color(0xFF00E5FF).copy(alpha = 0.60f)
-                                                else -> Color.Transparent
-                                            },
+                                            width = if (isSelected && !isFocused) 1.dp else 0.dp,
+                                            color = if (isSelected && !isFocused) Color(0xFF00E5FF).copy(alpha = 0.55f) else Color.Transparent,
                                             shape = RoundedCornerShape(50)
                                         )
                                         .clickable(
@@ -443,9 +442,14 @@ fun TouristGuideDialog(
                             }
                         }
 
-                        // Botón Cerrar: protegido contra compresión (softWrap = false)
+                        // Botón Cerrar: efecto celeste limpio sin borde blanco duro
                         val closeInteraction = remember { MutableInteractionSource() }
                         val closeFocused by closeInteraction.collectIsFocusedAsState()
+                        val closeScale by animateFloatAsState(
+                            targetValue = if (closeFocused) 1.06f else 1.0f,
+                            animationSpec = spring(dampingRatio = 0.85f, stiffness = 440f),
+                            label = "guide_close_scale"
+                        )
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -453,15 +457,14 @@ fun TouristGuideDialog(
                             modifier = Modifier
                                 .focusRequester(closeFocusRequester)
                                 .graphicsLayer {
-                                    val scale = if (closeFocused) 1.08f else 1.0f
-                                    scaleX = scale
-                                    scaleY = scale
+                                    scaleX = closeScale
+                                    scaleY = closeScale
                                 }
                                 .clip(RoundedCornerShape(50))
-                                .background(if (closeFocused) Color.White else Color.Black.copy(alpha = 0.50f))
+                                .background(if (closeFocused) Color(0xFF00E5FF) else Color.Black.copy(alpha = 0.50f))
                                 .border(
-                                    width = if (closeFocused) 2.dp else 1.dp,
-                                    color = if (closeFocused) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.20f),
+                                    width = 1.dp,
+                                    color = if (closeFocused) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.16f),
                                     shape = RoundedCornerShape(50)
                                 )
                                 .clickable(
@@ -654,10 +657,15 @@ fun TouristGuideDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(top = 2.dp)
                             ) {
-                                // A. BOTÓN PRINCIPAL: "Ver video" (si el destino tiene video disponible)
+                                // A. BOTÓN PRINCIPAL: "Ver video" (efecto celeste/escala GPU sin borde blanco)
                                 if (hasVideo) {
                                     val videoInteraction = remember { MutableInteractionSource() }
                                     val videoFocused by videoInteraction.collectIsFocusedAsState()
+                                    val videoScale by animateFloatAsState(
+                                        targetValue = if (videoFocused) 1.06f else 1.0f,
+                                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 440f),
+                                        label = "guide_video_scale"
+                                    )
 
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -665,18 +673,17 @@ fun TouristGuideDialog(
                                         modifier = Modifier
                                             .focusRequester(initialActionFocusRequester)
                                             .graphicsLayer {
-                                                val scale = if (videoFocused) 1.08f else 1.0f
-                                                scaleX = scale
-                                                scaleY = scale
+                                                scaleX = videoScale
+                                                scaleY = videoScale
                                             }
                                             .clip(RoundedCornerShape(50))
                                             .background(
-                                                if (videoFocused) Color(0xFFE50914)
-                                                else Color(0xCCB91C1C)
+                                                if (videoFocused) Color(0xFF00E5FF)
+                                                else Color(0xCCDC2626)
                                             )
                                             .border(
-                                                width = if (videoFocused) 2.5.dp else 1.dp,
-                                                color = if (videoFocused) Color.White else Color.White.copy(alpha = 0.40f),
+                                                width = 1.dp,
+                                                color = if (videoFocused) Color(0xFF00E5FF) else Color(0xFFF87171).copy(alpha = 0.55f),
                                                 shape = RoundedCornerShape(50)
                                             )
                                             .clickable(
@@ -689,24 +696,29 @@ fun TouristGuideDialog(
                                             .padding(horizontal = 16.dp, vertical = 7.dp)
                                     ) {
                                         PlayCanvasIcon(
-                                            color = Color.White,
+                                            color = if (videoFocused) Color(0xFF030712) else Color.White,
                                             modifier = Modifier.size(11.dp)
                                         )
                                         Text(
                                             text = strings.watchVideo,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color.White,
+                                            color = if (videoFocused) Color(0xFF030712) else Color.White,
                                             maxLines = 1,
                                             softWrap = false
                                         )
                                     }
                                 }
 
-                                // B. BOTÓN "Enviar a mi WhatsApp" (ÚNICO, ELEGANTE Y DE ALTO CONTRASTE)
+                                // B. BOTÓN "Enviar a mi WhatsApp"
                                 if (onSendAttractionToWhatsApp != null) {
                                     val waInteraction = remember { MutableInteractionSource() }
                                     val waFocused by waInteraction.collectIsFocusedAsState()
+                                    val waScale by animateFloatAsState(
+                                        targetValue = if (waFocused) 1.06f else 1.0f,
+                                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 440f),
+                                        label = "guide_wa_scale"
+                                    )
 
                                     val focusModifier = if (!hasVideo) Modifier.focusRequester(initialActionFocusRequester) else Modifier
 
@@ -715,9 +727,8 @@ fun TouristGuideDialog(
                                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                                         modifier = focusModifier
                                             .graphicsLayer {
-                                                val scale = if (waFocused) 1.08f else 1.0f
-                                                scaleX = scale
-                                                scaleY = scale
+                                                scaleX = waScale
+                                                scaleY = waScale
                                             }
                                             .clip(RoundedCornerShape(50))
                                             .background(
@@ -725,8 +736,8 @@ fun TouristGuideDialog(
                                                 else Color(0xCC052E16)
                                             )
                                             .border(
-                                                width = if (waFocused) 2.5.dp else 1.2.dp,
-                                                color = if (waFocused) Color.White else Color(0xFF25D366).copy(alpha = 0.85f),
+                                                width = 1.2.dp,
+                                                color = if (waFocused) Color(0xFF00E5FF) else Color(0xFF25D366).copy(alpha = 0.70f),
                                                 shape = RoundedCornerShape(50)
                                             )
                                             .clickable(
@@ -773,15 +784,19 @@ fun TouristGuideDialog(
                                 // C. BOTÓN "Cómo llegar" (ABRE GOOGLE MAPS)
                                 val mapInteraction = remember { MutableInteractionSource() }
                                 val mapFocused by mapInteraction.collectIsFocusedAsState()
+                                val mapScale by animateFloatAsState(
+                                    targetValue = if (mapFocused) 1.06f else 1.0f,
+                                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 440f),
+                                    label = "guide_map_scale"
+                                )
 
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                                     modifier = Modifier
                                         .graphicsLayer {
-                                            val scale = if (mapFocused) 1.08f else 1.0f
-                                            scaleX = scale
-                                            scaleY = scale
+                                            scaleX = mapScale
+                                            scaleY = mapScale
                                         }
                                         .clip(RoundedCornerShape(50))
                                         .background(
@@ -789,8 +804,8 @@ fun TouristGuideDialog(
                                             else Color(0xCC0D2030)
                                         )
                                         .border(
-                                            width = if (mapFocused) 2.5.dp else 1.2.dp,
-                                            color = if (mapFocused) Color.White else Color(0xFF00E5FF).copy(alpha = 0.70f),
+                                            width = 1.2.dp,
+                                            color = if (mapFocused) Color(0xFF00E5FF) else Color(0xFF00E5FF).copy(alpha = 0.65f),
                                             shape = RoundedCornerShape(50)
                                         )
                                         .clickable(
@@ -943,119 +958,29 @@ fun TouristGuideDialog(
                     }
 
                     // ---------------------------------------------------------------------
-                    // FRANJA INFERIOR: CARRUSEL TIPO GALERÍA HORIZONTAL CON DESPLAZAMIENTO FLUIDO
-                    // DIMENSIÓN FIJA EXACTA A LA FOTO 1 (NUNCA SE APLASTA NI SE COMPRIME)
+                    // FRANJA INFERIOR: CARRUSEL HORIZONTAL OPTIMIZADO A 60 FPS (MINIATURAS 320x180)
                     // ---------------------------------------------------------------------
                     LazyRow(
                         state = carouselListState,
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.Bottom
                     ) {
                         items(
                             items = filteredAttractions,
-                            key = { it.id }
+                            key = { it.id },
+                            contentType = { "tourist_card" }
                         ) { item ->
-                            val isSelected = item.id == selectedAttraction.id
-                            val itemInteraction = remember { MutableInteractionSource() }
-                            val isFocused by itemInteraction.collectIsFocusedAsState()
-
-                            // Sincronización suave con control remoto
-                            LaunchedEffect(isFocused) {
-                                if (isFocused) {
-                                    selectedAttraction = item
-                                }
-                            }
-
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .width(180.dp)
-                                    .graphicsLayer {
-                                        val scale = if (isFocused) 1.08f else 1.0f
-                                        scaleX = scale
-                                        scaleY = scale
-                                        alpha = if (isFocused || isSelected) 1.0f else 0.72f
-                                    }
-                                    .clickable(
-                                        interactionSource = itemInteraction,
-                                        indication = null
-                                    ) {
+                            TouristAttractionCard(
+                                item = item,
+                                isSelected = item.id == selectedAttraction.id,
+                                onSelect = {
+                                    if (selectedAttraction.id != item.id) {
                                         selectedAttraction = item
                                     }
-                                    .focusable(interactionSource = itemInteraction)
-                            ) {
-                                // Miniatura 16:9 con contorno turquesa y glow inconfundible al foco
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(16f / 9f)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color(0xFF0F172A))
-                                        .border(
-                                            width = when {
-                                                isFocused -> 3.dp
-                                                isSelected -> 2.dp
-                                                else -> 0.8.dp
-                                            },
-                                            color = when {
-                                                isFocused -> Color(0xFF00E5FF)
-                                                isSelected -> Color(0xFF00E5FF).copy(alpha = 0.85f)
-                                                else -> Color.White.copy(alpha = 0.16f)
-                                            },
-                                            shape = RoundedCornerShape(8.dp)
-                                        )
-                                ) {
-                                    AsyncImage(
-                                        model = getAttractionThumbnail(item),
-                                        contentDescription = item.name,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
                                 }
-
-                                Spacer(modifier = Modifier.height(4.dp))
-
-                                // Nombre del destino: Insignia luminosa cyan al estar enfocado
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(if (isFocused) Color(0xFF00E5FF) else Color.Black.copy(alpha = 0.75f))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = item.name,
-                                        fontSize = 11.sp,
-                                        fontWeight = when {
-                                            isFocused -> FontWeight.Black
-                                            isSelected -> FontWeight.Bold
-                                            else -> FontWeight.Medium
-                                        },
-                                        color = when {
-                                            isFocused -> Color(0xFF030712)
-                                            isSelected -> Color.White
-                                            else -> Color(0xFFBAC4D0)
-                                        },
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.height(2.dp))
-
-                                // Indicador turquesa bajo el destino seleccionado
-                                Box(
-                                    modifier = Modifier
-                                        .width(34.dp)
-                                        .height(2.2.dp)
-                                        .background(
-                                            color = if (isSelected) Color(0xFF00E5FF) else Color.Transparent,
-                                            shape = RoundedCornerShape(1.dp)
-                                        )
-                                )
-                            }
+                            )
                         }
                     }
                 }
@@ -1066,9 +991,151 @@ fun TouristGuideDialog(
 }
 
 /**
- * Puente JavaScript para notificar de forma asíncrona y segura a Android
- * cuando un video finaliza en el reproductor web.
+ * Tarjeta aislada del carrusel de Guía Turística optimizada para 60 FPS en TV Boxes:
+ * - Decodifica miniaturas exactas a 320x180 RGB_565 (16x menos RAM que 1280x720).
+ * - Animación fluida de escala, levitación y acento celeste exclusivamente en GPU (`graphicsLayer`).
+ * - Aislada en su propio Composable para evitar recomposiciones en cadena al navegar.
  */
+@Composable
+private fun TouristAttractionCard(
+    item: DynamicTouristAttraction,
+    isSelected: Boolean,
+    onSelect: () -> Unit
+) {
+    val context = LocalContext.current
+    val itemInteraction = remember { MutableInteractionSource() }
+    val isFocused by itemInteraction.collectIsFocusedAsState()
+
+    LaunchedEffect(isFocused) {
+        if (isFocused) onSelect()
+    }
+
+    val cardScale by animateFloatAsState(
+        targetValue = if (isFocused) 1.07f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f),
+        label = "guide_card_scale"
+    )
+    val liftPx = with(LocalDensity.current) { (-4).dp.toPx() }
+    val cardLift by animateFloatAsState(
+        targetValue = if (isFocused) liftPx else 0f,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f),
+        label = "guide_card_lift"
+    )
+    val cardAlpha by animateFloatAsState(
+        targetValue = if (isFocused || isSelected) 1.0f else 0.76f,
+        animationSpec = tween(durationMillis = 140),
+        label = "guide_card_alpha"
+    )
+    val accentProgress by animateFloatAsState(
+        targetValue = if (isFocused || isSelected) 1.0f else 0.0f,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "guide_card_accent"
+    )
+    val thumbShape = remember { RoundedCornerShape(10.dp) }
+    val pillShape = remember { RoundedCornerShape(6.dp) }
+
+    val thumbRequest = remember(item.id, item.mainImageUrl) {
+        ImageRequest.Builder(context)
+            .data(getAttractionThumbnail(item))
+            .size(320, 180)
+            .precision(Precision.INEXACT)
+            .bitmapConfig(Bitmap.Config.RGB_565)
+            .crossfade(false)
+            .build()
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .width(180.dp)
+            .graphicsLayer {
+                scaleX = cardScale
+                scaleY = cardScale
+                translationY = cardLift
+                alpha = cardAlpha
+            }
+            .clickable(
+                interactionSource = itemInteraction,
+                indication = null,
+                onClick = onSelect
+            )
+            .focusable(interactionSource = itemInteraction)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(thumbShape)
+                .background(Color(0xFF0F172A))
+                .border(
+                    width = if (isFocused) 2.dp else 1.dp,
+                    color = when {
+                        isFocused -> Color(0xFF00E5FF)
+                        isSelected -> Color(0xFF00E5FF).copy(alpha = 0.60f)
+                        else -> Color.White.copy(alpha = 0.14f)
+                    },
+                    shape = thumbShape
+                )
+        ) {
+            AsyncImage(
+                model = thumbRequest,
+                contentDescription = item.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (isFocused) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0x1A00E5FF))
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(5.dp))
+
+        Box(
+            modifier = Modifier
+                .clip(pillShape)
+                .background(
+                    if (isFocused) Color(0xFF00E5FF) else Color.Black.copy(alpha = 0.72f)
+                )
+                .padding(horizontal = 8.dp, vertical = 2.5.dp)
+        ) {
+            Text(
+                text = item.name,
+                fontSize = 11.sp,
+                fontWeight = when {
+                    isFocused -> FontWeight.Black
+                    isSelected -> FontWeight.Bold
+                    else -> FontWeight.Medium
+                },
+                color = when {
+                    isFocused -> Color(0xFF030712)
+                    isSelected -> Color.White
+                    else -> Color(0xFFBAC4D0)
+                },
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Spacer(modifier = Modifier.height(3.dp))
+
+        Box(
+            modifier = Modifier
+                .width(42.dp)
+                .height(2.5.dp)
+                .graphicsLayer {
+                    scaleX = accentProgress
+                    alpha = accentProgress
+                }
+                .background(Color(0xFF00E5FF), RoundedCornerShape(50))
+        )
+    }
+}
+
 /**
  * Ordena la lista de atractivos conservando la secuencia canónica:
  * Licán Ray, Península Ziwilwe, Villarrica, Termas Geométricas, Huilo Huilo y Hua Hum.
