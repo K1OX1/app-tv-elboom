@@ -176,7 +176,7 @@ fun HomeScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 coroutineScope.launch {
                     viewModel.refreshHardwareIndicators()
-                    viewModel.verifyConnectionAndRefresh()
+                    viewModel.onAppResumed()
                     performUpdateCheck()
                     // Reintento tras 5s por si el Wi-Fi del TV Box estaba reconectando al encender pantalla
                     kotlinx.coroutines.delay(5_000L)
@@ -256,6 +256,9 @@ fun HomeScreen(
                 viewModel = pairingViewModel,
                 onPairingSuccess = { unitId ->
                     viewModel.onPairingSuccess(unitId)
+                },
+                onContinueWithoutPairing = {
+                    viewModel.enterStandaloneMode()
                 }
             )
         } else {
@@ -356,7 +359,8 @@ fun HomeScreen(
 
                     PersistentLiveTvFrame(
                         onOpenFullscreen = onOpenZapping,
-                        isPlaybackActive = !uiState.isScreensaverActive && activeModal == "none",
+                        isPlaybackActive = !uiState.isScreensaverActive,
+                        isModalOverlayOpen = activeModal != "none" || uiState.isAdminDialogOpen,
                         selectedLanguage = currentLanguage,
                         modifier = Modifier
                             .weight(0.58f)

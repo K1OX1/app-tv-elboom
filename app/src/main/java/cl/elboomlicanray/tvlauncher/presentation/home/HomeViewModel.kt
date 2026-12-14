@@ -17,6 +17,8 @@ import cl.elboomlicanray.tvlauncher.domain.model.TvConnectionState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -81,8 +83,18 @@ class HomeViewModel @Inject constructor(
     private var reconnectRetryJob: Job? = null
     private val SCREENSAVER_TIMEOUT_MS = 180_000L // 3 minutos de inactividad
 
+    @Volatile
+    private var wakeGraceUntilMs: Long = System.currentTimeMillis() + 18_000L
+
+    @Volatile
+    private var consecutiveSyncFailures: Int = 0
+
     private fun hasValidLocalSession(): Boolean {
         return preferencesHelper.isUnitConfigured() && persistentCookieJar.hasValidSessionCookie()
+    }
+
+    private fun canEnterLauncher(): Boolean {
+        return hasValidLocalSession() || preferencesHelper.isStandaloneModeEnabled()
     }
 
     init {
@@ -150,7 +162,9 @@ class HomeViewModel @Inject constructor(
             NetworkMonitor.observeNetwork(context).collect { netStatus ->
                 val wasOffline = _uiState.value.connectionStatus.state == TvConnectionState.NO_INTERNET
                 _uiState.update { it.copy(networkStatus = netStatus) }
-                if (netStatus.isConnected && wasOffline && !_uiState.value.isPairingScreenVisible && hasValidLocalSession()) {
+                if (netStatus.isConnected && (wasOffline || consecutiveSyncFailures > 0) && !_uiState.value.isPairingScreenVisible && canEnterLauncher()) {
+                    consecutiveSyncFailures = 0
+                    hotelTvRepository.evictStaleConnections()
                     refreshHotelAndWeatherData()
                 }
             }
@@ -168,7 +182,7 @@ class HomeViewModel @Inject constructor(
             }
         }
 
-        if (!hasValidLocalSession()) {
+        if (!canEnterLauncher()) {
             _uiState.update {
                 it.copy(
                     isPairingScreenVisible = true,
@@ -177,12 +191,77 @@ class HomeViewModel @Inject constructor(
                         unitId = configuredUnit.id,
                         unitName = configuredUnit.name,
                         message = "Sin Vincular",
-                        detail = "Escanea el código QR para asignar este televisor"
+                        detail = "Escanea el código QR o entra sin vincular para usar el TV"
                     )
                 )
             }
         } else {
+            // Hidratación instantánea desde caché cifrada / disco local (0ms, funciona aunque la TV parta sin red)
+            hydrateUiFromLocalSnapshots(configuredUnit)
             refreshHotelAndWeatherData()
+        }
+    }
+
+    private fun hydrateUiFromLocalSnapshots(unit: cl.elboomlicanray.tvlauncher.domain.model.AccommodationUnit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val cachedStay = if (hasValidLocalSession()) hotelTvRepository.loadCachedStaySnapshot() else null
+            val cachedCabins = hotelTvRepository.loadCachedAccommodations()
+            val cachedCabin = cachedCabins?.firstOrNull { it.id == unit.id }
+            val cachedGuide = hotelTvRepository.loadCachedTouristGuide()
+            val cachedProp = hotelTvRepository.loadCachedProperty()
+            val cachedWeather = hotelTvRepository.loadCachedWeather()
+
+            _uiState.update { state ->
+                state.copy(
+                    guestStay = cachedStay?.let { sanitizeStayIfUnoccupied(it, unit.id) } ?: state.guestStay,
+                    allCabins = cachedCabins ?: state.allCabins,
+                    currentCabinDetails = cachedCabin ?: state.currentCabinDetails,
+                    touristAttractions = cachedGuide ?: state.touristAttractions,
+                    propertyInfo = cachedProp ?: state.propertyInfo,
+                    weather = cachedWeather ?: state.weather,
+                    connectionStatus = if (state.connectionStatus.state == TvConnectionState.UNCONFIGURED) {
+                        ConnectionStatusInfo(
+                            state = TvConnectionState.CONNECTED,
+                            unitId = unit.id,
+                            unitName = unit.name,
+                            message = if (hasValidLocalSession()) "elboom.cl" else "Modo Local",
+                            detail = "${unit.name} · Caché local verificada",
+                            httpCode = 200,
+                            lastVerifiedTimestamp = System.currentTimeMillis()
+                        )
+                    } else state.connectionStatus
+                )
+            }
+
+            if (cachedCabin != null) {
+                val ytUrl = cachedCabin.videoUrl.takeIf { it.isNotBlank() }
+                    ?: cachedCabin.youtubeVideoId.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/watch?v=$it" }
+                cl.elboomlicanray.tvlauncher.presentation.modals.stay.CabinMediaPrefetcher.prefetchCabinToDisk(
+                    context = context,
+                    allImages = cachedCabin.images,
+                    youtubeUrl = ytUrl
+                )
+            }
+        }
+    }
+
+    private fun sanitizeStayIfUnoccupied(
+        stayInfo: cl.elboomlicanray.tvlauncher.domain.model.GuestStayInfo,
+        unitId: Int
+    ): cl.elboomlicanray.tvlauncher.domain.model.GuestStayInfo {
+        return if (!stayInfo.isOccupied) {
+            stayInfo.copy(
+                orderId = "",
+                guestFullName = "",
+                guestFirstName = "Estimado Huésped",
+                guestPhone = "",
+                guestEmail = "",
+                guestOriginCity = "Chile",
+                specialRequests = "",
+                vehiclePlate = "Estacionamiento techado Cabaña N°$unitId"
+            )
+        } else {
+            stayInfo
         }
     }
 
@@ -220,6 +299,27 @@ class HomeViewModel @Inject constructor(
         refreshHotelAndWeatherData()
     }
 
+    /**
+     * Invocado al despertar la TV de reposo o volver al launcher (ON_RESUME).
+     * Activa ventana de gracia de 18s para evitar parpadeos rojos mientras reconecta el Wi-Fi,
+     * purga sockets TCP viejos y sincroniza en paralelo de forma inmediata.
+     */
+    fun onAppResumed() {
+        wakeGraceUntilMs = System.currentTimeMillis() + 18_000L
+        consecutiveSyncFailures = 0
+        if (!_uiState.value.isPairingScreenVisible && canEnterLauncher()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                hotelTvRepository.evictStaleConnections()
+                refreshHotelAndWeatherData(periodic = false)
+                delay(1_200L)
+                if (consecutiveSyncFailures > 0) {
+                    hotelTvRepository.evictStaleConnections()
+                    refreshHotelAndWeatherData(periodic = false)
+                }
+            }
+        }
+    }
+
     private var nextCatalogRefresh = 0L
     private var nextWeatherRefresh = 0L
 
@@ -227,7 +327,7 @@ class HomeViewModel @Inject constructor(
         refreshJob?.cancel()
         val unit = preferencesHelper.getConfiguredUnit()
 
-        if (!hasValidLocalSession()) {
+        if (!canEnterLauncher()) {
             reconnectRetryJob?.cancel()
             _uiState.update {
                 it.copy(
@@ -237,123 +337,138 @@ class HomeViewModel @Inject constructor(
                         unitId = unit.id,
                         unitName = unit.name,
                         message = "Sin Vincular",
-                        detail = "Escanea el código QR para asignar este televisor."
+                        detail = "Escanea el código QR o entra sin vincular."
                     )
                 )
             }
             return
         }
 
+        val isPairedSession = hasValidLocalSession()
+
         refreshJob = viewModelScope.launch {
-            // 1. Stay en vivo (Nobeds PMS)
-            val stayResult = hotelTvRepository.fetchHotelStayData()
-            stayResult.fold(
-                onSuccess = { stayInfo ->
-                    reconnectRetryJob?.cancel()
-                    val activeUnit = preferencesHelper.getConfiguredUnit()
-                    // Sanitización quirúrgica de privacidad de huéspedes
-                    val sanitizedStay = if (!stayInfo.isOccupied) {
-                        stayInfo.copy(
-                            orderId = "",
-                            guestFullName = "",
-                            guestFirstName = "Estimado Huésped",
-                            guestPhone = "",
-                            guestEmail = "",
-                            guestOriginCity = "Chile",
-                            specialRequests = "",
-                            vehiclePlate = "Estacionamiento techado Cabaña N°${activeUnit.id}"
-                        )
-                    } else {
-                        stayInfo
-                    }
-                    _uiState.update {
-                        it.copy(
-                            configuredUnit = activeUnit,
-                            guestStay = sanitizedStay,
-                            connectionStatus = ConnectionStatusInfo(
+            coroutineScope {
+                val now = android.os.SystemClock.elapsedRealtime()
+                val shouldFetchWeather = !periodic || now >= nextWeatherRefresh
+                val shouldFetchCatalog = !periodic || now >= nextCatalogRefresh
+
+                val stayDeferred = if (isPairedSession) async { hotelTvRepository.fetchHotelStayData() } else null
+                val weatherDeferred = if (shouldFetchWeather) async { hotelTvRepository.fetchLicanRayWeather() } else null
+                val accommodationsDeferred = if (shouldFetchCatalog) async { hotelTvRepository.fetchDynamicAccommodations() } else null
+                val guideDeferred = if (shouldFetchCatalog) async { hotelTvRepository.fetchDynamicTouristGuide() } else null
+                val propertyDeferred = if (shouldFetchCatalog) async { hotelTvRepository.fetchDynamicProperty() } else null
+
+                if (stayDeferred != null) {
+                    val stayResult = stayDeferred.await()
+                    stayResult.fold(
+                        onSuccess = { stayInfo ->
+                            consecutiveSyncFailures = 0
+                            reconnectRetryJob?.cancel()
+                            val activeUnit = preferencesHelper.getConfiguredUnit()
+                            val sanitizedStay = sanitizeStayIfUnoccupied(stayInfo, activeUnit.id)
+                            _uiState.update {
+                                it.copy(
+                                    configuredUnit = activeUnit,
+                                    guestStay = sanitizedStay,
+                                    connectionStatus = ConnectionStatusInfo(
+                                        state = TvConnectionState.CONNECTED,
+                                        unitId = activeUnit.id,
+                                        unitName = activeUnit.name,
+                                        message = "Conectado a elboom.cl",
+                                        detail = "${activeUnit.name} · Sesión Segura · Sincronización en vivo",
+                                        httpCode = 200,
+                                        lastVerifiedTimestamp = System.currentTimeMillis()
+                                    )
+                                )
+                            }
+                        },
+                        onFailure = { error ->
+                            val nowMs = System.currentTimeMillis()
+                            if (error is AuthTokenException) {
+                                reconnectRetryJob?.cancel()
+                                handleUnauthorizedSession(error.message)
+                            } else {
+                                consecutiveSyncFailures++
+                                val inWakeGrace = nowMs < wakeGraceUntilMs
+                                // Blindaje anti-parpadeo rojo al despertar TV o ante microcortes:
+                                // solo mostrar NO_INTERNET tras >= 3 fallos consecutivos fuera de la ventana de gracia.
+                                val nextState = if (!inWakeGrace && consecutiveSyncFailures >= 3) {
+                                    TvConnectionState.NO_INTERNET
+                                } else {
+                                    TvConnectionState.CONNECTED
+                                }
+                                _uiState.update { state ->
+                                    state.copy(
+                                        connectionStatus = ConnectionStatusInfo(
+                                            state = nextState,
+                                            unitId = unit.id,
+                                            unitName = unit.name,
+                                            message = if (nextState == TvConnectionState.NO_INTERNET) "Reconectando..." else "elboom.cl",
+                                            detail = error.message ?: "Esperando conexión con elboom.cl. Reintentando automáticamente...",
+                                            httpCode = 0,
+                                            lastVerifiedTimestamp = nowMs
+                                        )
+                                    )
+                                }
+                                scheduleReconnectRetry()
+                            }
+                        }
+                    )
+                }
+
+                weatherDeferred?.await()?.onSuccess { weatherInfo ->
+                    nextWeatherRefresh = now + 15 * 60_000L
+                    if (!isPairedSession) consecutiveSyncFailures = 0
+                    _uiState.update { state ->
+                        val updatedConn = if (!isPairedSession) {
+                            ConnectionStatusInfo(
                                 state = TvConnectionState.CONNECTED,
-                                unitId = activeUnit.id,
-                                unitName = activeUnit.name,
-                                message = "Conectado a elboom.cl",
-                                detail = "${activeUnit.name} · Sesión Segura · Sincronización en vivo",
+                                unitId = unit.id,
+                                unitName = unit.name,
+                                message = "Modo Local · Conectado",
+                                detail = "Catálogo público y clima al día (sin código de cabaña)",
                                 httpCode = 200,
                                 lastVerifiedTimestamp = System.currentTimeMillis()
                             )
+                        } else state.connectionStatus
+                        state.copy(weather = weatherInfo, connectionStatus = updatedConn)
+                    }
+                }
+
+                val accommodationsResult = accommodationsDeferred?.await()
+                accommodationsResult?.onSuccess { cabins ->
+                    val currentCabin = cabins.firstOrNull { it.id == unit.id }
+                    _uiState.update {
+                        it.copy(
+                            allCabins = cabins,
+                            currentCabinDetails = currentCabin
                         )
                     }
-                },
-                onFailure = { error ->
-                    val nowMs = System.currentTimeMillis()
-                    if (error is AuthTokenException) {
-                        // ÚNICAMENTE en HTTP 401: limpiar unitId y cookie y volver a pantalla QR
-                        reconnectRetryJob?.cancel()
-                        handleUnauthorizedSession(error.message)
-                    } else {
-                        // Error de red / timeout / DNS / 5xx / 429: NO borrar unitId ni cookie; reintentar cada pocos segundos
-                        _uiState.update {
-                            it.copy(
-                                connectionStatus = ConnectionStatusInfo(
-                                    state = TvConnectionState.NO_INTERNET,
-                                    unitId = unit.id,
-                                    unitName = unit.name,
-                                    message = "Reconectando...",
-                                    detail = error.message ?: "Esperando conexión con elboom.cl. Reintentando automáticamente...",
-                                    httpCode = 0,
-                                    lastVerifiedTimestamp = nowMs
-                                )
+                    if (currentCabin != null) {
+                        val ytUrl = currentCabin.videoUrl.takeIf { it.isNotBlank() }
+                            ?: currentCabin.youtubeVideoId.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/watch?v=$it" }
+                        viewModelScope.launch(Dispatchers.IO) {
+                            cl.elboomlicanray.tvlauncher.presentation.modals.stay.CabinMediaPrefetcher.prefetchCabinToDisk(
+                                context = context,
+                                allImages = currentCabin.images,
+                                youtubeUrl = ytUrl
                             )
                         }
-                        scheduleReconnectRetry()
                     }
                 }
-            )
 
-            // 2. Clima Lican Ray
-            val now = android.os.SystemClock.elapsedRealtime()
-            if (!periodic || now >= nextWeatherRefresh) {
-            val weatherResult = hotelTvRepository.fetchLicanRayWeather()
-            weatherResult.onSuccess { weatherInfo ->
-                nextWeatherRefresh = now + 15 * 60_000L
-                _uiState.update { it.copy(weather = weatherInfo) }
-            }
-
-            }
-            if (periodic && now < nextCatalogRefresh) return@launch
-
-            // 3. Cabañas y Showcase Dinámico (Fotos HD, Video Tour, Camas)
-            val accommodationsResult = hotelTvRepository.fetchDynamicAccommodations()
-            accommodationsResult.onSuccess { cabins ->
-                val currentCabin = cabins.firstOrNull { it.id == unit.id }
-                _uiState.update {
-                    it.copy(
-                        allCabins = cabins,
-                        currentCabinDetails = currentCabin
-                    )
+                val guideResult = guideDeferred?.await()
+                guideResult?.onSuccess { attractions ->
+                    _uiState.update { it.copy(touristAttractions = attractions) }
                 }
-                if (currentCabin != null) {
-                    val ytUrl = currentCabin.videoUrl.takeIf { it.isNotBlank() }
-                        ?: currentCabin.youtubeVideoId.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/watch?v=$it" }
-                    viewModelScope.launch(Dispatchers.IO) {
-                        cl.elboomlicanray.tvlauncher.presentation.modals.stay.CabinMediaPrefetcher.prefetchCabinToDisk(
-                            context = context,
-                            allImages = currentCabin.images,
-                            youtubeUrl = ytUrl
-                        )
-                    }
+
+                val propertyResult = propertyDeferred?.await()
+                if (accommodationsResult?.isSuccess == true && guideResult?.isSuccess == true && propertyResult?.isSuccess == true) {
+                    nextCatalogRefresh = now + 30 * 60_000L
                 }
-            }
-
-            // 4. Guía Turística Dinámica (Termas, Senderos, Playas, Actividades)
-            val guideResult = hotelTvRepository.fetchDynamicTouristGuide()
-            guideResult.onSuccess { attractions ->
-                _uiState.update { it.copy(touristAttractions = attractions) }
-            }
-
-            // 5. Normas, Reglas, Tinajas, Sala de Juegos y FAQs
-            val propertyResult = hotelTvRepository.fetchDynamicProperty()
-            if (accommodationsResult.isSuccess && guideResult.isSuccess && propertyResult.isSuccess) nextCatalogRefresh = now + 30 * 60_000L
-            propertyResult.onSuccess { propInfo ->
-                _uiState.update { it.copy(propertyInfo = propInfo) }
+                propertyResult?.onSuccess { propInfo ->
+                    _uiState.update { it.copy(propertyInfo = propInfo) }
+                }
             }
         }
     }
@@ -721,8 +836,11 @@ class HomeViewModel @Inject constructor(
      * Actualiza la cabaña configurada, oculta la pantalla de vinculación y sincroniza los datos.
      */
     fun onPairingSuccess(unitId: Int) {
+        preferencesHelper.setStandaloneModeEnabled(false)
         preferencesHelper.setConfiguredUnitId(unitId)
         val unit = preferencesHelper.getConfiguredUnit()
+        consecutiveSyncFailures = 0
+        wakeGraceUntilMs = System.currentTimeMillis() + 15_000L
         _uiState.update {
             it.copy(
                 configuredUnit = unit,
@@ -743,26 +861,64 @@ class HomeViewModel @Inject constructor(
     }
 
     /**
-     * Programa un reintento automático cada 5 segundos cuando hay fallo de red, DNS, timeout o 5xx/429.
-     * Nunca borra unitId ni la cookie durante fallos de conectividad.
+     * Permite ingresar y usar la app (TV en vivo, apps, Wi-Fi, guía, fotos, HDMI)
+     * incluso si el televisor aún no está vinculado con código QR o si no hay conexión con elboom.cl.
+     * Por seguridad, nunca muestra datos privados de reservas hasta emparejarse con el servidor.
+     */
+    fun enterStandaloneMode() {
+        preferencesHelper.setStandaloneModeEnabled(true)
+        val unit = preferencesHelper.getConfiguredUnit()
+        consecutiveSyncFailures = 0
+        wakeGraceUntilMs = System.currentTimeMillis() + 15_000L
+        _uiState.update {
+            it.copy(
+                configuredUnit = unit,
+                isPairingScreenVisible = false,
+                isInitialSetupDialogOpen = false,
+                guestStay = cl.elboomlicanray.tvlauncher.domain.model.GuestStayInfo(
+                    isOccupied = false,
+                    title = "Bienvenido a ${unit.name}",
+                    guestFirstName = "Estimado Huésped"
+                ),
+                connectionStatus = ConnectionStatusInfo(
+                    state = TvConnectionState.CONNECTED,
+                    unitId = unit.id,
+                    unitName = unit.name,
+                    message = "Modo Local · Sin vincular",
+                    detail = "Funcionando sin código de vinculación · Datos privados ocultos por seguridad",
+                    httpCode = 200,
+                    lastVerifiedTimestamp = System.currentTimeMillis()
+                )
+            )
+        }
+        hydrateUiFromLocalSnapshots(unit)
+        refreshHotelAndWeatherData()
+    }
+
+    /**
+     * Programa un reintento automático cada 2.5s en gracia de despertar o cada 5s en segundo plano.
+     * Nunca borra unitId, cookie ni snapshot durante fallos de conectividad.
      */
     private fun scheduleReconnectRetry() {
         if (reconnectRetryJob?.isActive == true) return
+        val delayMs = if (System.currentTimeMillis() < wakeGraceUntilMs) 2_500L else 5_000L
         reconnectRetryJob = viewModelScope.launch {
-            delay(5_000L)
-            if (!_uiState.value.isPairingScreenVisible && hasValidLocalSession()) {
+            delay(delayMs)
+            if (!_uiState.value.isPairingScreenVisible && canEnterLauncher()) {
                 refreshHotelAndWeatherData(periodic = false)
             }
         }
     }
 
     /**
-     * Limpia unitId y la cookie elboom_tv_device ÚNICAMENTE tras recibir HTTP 401 o desvinculación manual.
+     * Limpia unitId, la cookie y la snapshot cifrada ÚNICAMENTE tras HTTP 401 real o desvinculación manual.
      */
     private fun handleUnauthorizedSession(reason: String?) {
         reconnectRetryJob?.cancel()
         persistentCookieJar.clearHotelTvCookies()
         preferencesHelper.clearCabinConfiguration()
+        preferencesHelper.clearEncryptedStaySnapshot()
+        preferencesHelper.setStandaloneModeEnabled(false)
         val unit = preferencesHelper.getConfiguredUnit()
         _uiState.update {
             it.copy(
@@ -788,6 +944,8 @@ class HomeViewModel @Inject constructor(
         reconnectRetryJob?.cancel()
         persistentCookieJar.clearHotelTvCookies()
         preferencesHelper.clearCabinConfiguration()
+        preferencesHelper.clearEncryptedStaySnapshot()
+        preferencesHelper.setStandaloneModeEnabled(false)
         val configuredUnit = preferencesHelper.getConfiguredUnit()
         _uiState.update {
             it.copy(
@@ -799,7 +957,7 @@ class HomeViewModel @Inject constructor(
                     unitId = configuredUnit.id,
                     unitName = configuredUnit.name,
                     message = "Sin Vincular",
-                    detail = "Escanea el código QR para asignar este televisor"
+                    detail = "Escanea el código QR o entra en modo local"
                 )
             )
         }

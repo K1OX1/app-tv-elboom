@@ -3,6 +3,9 @@ package cl.elboomlicanray.tvlauncher
 import android.media.tv.TvInputInfo
 import android.media.tv.TvInputManager
 import cl.elboomlicanray.tvlauncher.data.helper.TvInputSourceHelper
+import cl.elboomlicanray.tvlauncher.data.repository.HotelTvRepository
+import cl.elboomlicanray.tvlauncher.domain.model.GuestStayInfo
+import cl.elboomlicanray.tvlauncher.domain.model.ScreenStayState
 import cl.elboomlicanray.tvlauncher.presentation.modals.stay.CabinMediaPrefetcher
 import cl.elboomlicanray.tvlauncher.presentation.playback.ExtractedYoutubeStream
 import cl.elboomlicanray.tvlauncher.presentation.playback.NewPipeYoutubeExtractor
@@ -123,5 +126,36 @@ class LauncherUpgradesTest {
                 inputState = TvInputManager.INPUT_STATE_CONNECTED
             )
         )
+    }
+
+    @Test
+    fun offlineCachedStaySanitizesExpiredGuestAfterCheckoutDateWhileKeepingWifi() {
+        val expiredStay = GuestStayInfo(
+            isOccupied = true,
+            screenState = ScreenStayState.IN_STAY,
+            title = "Bienvenido a Cabaña N°1",
+            orderId = "852266818",
+            guestFullName = "Huésped Anterior",
+            guestFirstName = "Huésped",
+            balance = 25000L,
+            isPaid = false,
+            checkinDate = "2026-12-10",
+            checkoutDate = "2026-12-12",
+            wifiNetwork = "elboomwifi",
+            wifiPassword = "clave"
+        )
+
+        val cleaned = HotelTvRepository.sanitizeCachedStayIfPastCheckout(expiredStay, todayIso = "2026-12-14")
+        assertFalse(cleaned.isOccupied)
+        assertEquals(ScreenStayState.STANDBY, cleaned.screenState)
+        assertEquals("", cleaned.guestFullName)
+        assertEquals("", cleaned.orderId)
+        assertEquals(0L, cleaned.balance)
+        assertEquals("elboomwifi", cleaned.wifiNetwork)
+
+        // Mismo día de checkout (2026-12-14) aún mantiene la estadía del huésped hasta confirmación del servidor
+        val sameDay = HotelTvRepository.sanitizeCachedStayIfPastCheckout(expiredStay.copy(checkoutDate = "2026-12-14"), todayIso = "2026-12-14")
+        assertTrue(sameDay.isOccupied)
+        assertEquals("Huésped Anterior", sameDay.guestFullName)
     }
 }

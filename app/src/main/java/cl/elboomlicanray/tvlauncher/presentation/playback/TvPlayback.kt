@@ -50,9 +50,14 @@ fun createTvPlayer(context: Context, preview: Boolean = false): ExoPlayer {
 
     val loadControl = if (preview) {
         DefaultLoadControl.Builder()
-            .setBufferDurationsMs(4_000, 10_000, 1_200, 2_500)
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 2_000,
+                /* maxBufferMs = */ 6_000,
+                /* bufferForPlaybackMs = */ 400,
+                /* bufferForPlaybackAfterRebufferMs = */ 900
+            )
             .setTargetBufferBytes(3 * 1024 * 1024)
-            .setPrioritizeTimeOverSizeThresholds(false)
+            .setPrioritizeTimeOverSizeThresholds(true)
             .setBackBuffer(0, false)
             .build()
     } else {

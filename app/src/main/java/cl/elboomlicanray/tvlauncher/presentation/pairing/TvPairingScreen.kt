@@ -68,6 +68,7 @@ import kotlinx.coroutines.delay
 fun TvPairingScreen(
     viewModel: TvPairingViewModel,
     onPairingSuccess: (unitId: Int) -> Unit,
+    onContinueWithoutPairing: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -113,7 +114,8 @@ fun TvPairingScreen(
                 PairingActiveView(
                     state = uiState,
                     focusRequester = focusRequester,
-                    onRegenerate = { viewModel.generateNewCode() }
+                    onRegenerate = { viewModel.generateNewCode() },
+                    onContinueWithoutPairing = onContinueWithoutPairing
                 )
             }
 
@@ -129,7 +131,8 @@ fun TvPairingScreen(
             is TvPairingUiState.Expired -> {
                 ExpiredView(
                     focusRequester = focusRequester,
-                    onRegenerate = { viewModel.generateNewCode() }
+                    onRegenerate = { viewModel.generateNewCode() },
+                    onContinueWithoutPairing = onContinueWithoutPairing
                 )
             }
 
@@ -137,7 +140,8 @@ fun TvPairingScreen(
                 NetworkErrorView(
                     message = uiState.message,
                     focusRequester = focusRequester,
-                    onRetry = { viewModel.retry() }
+                    onRetry = { viewModel.retry() },
+                    onContinueWithoutPairing = onContinueWithoutPairing
                 )
             }
 
@@ -145,14 +149,16 @@ fun TvPairingScreen(
                 ServerErrorView(
                     message = uiState.message,
                     focusRequester = focusRequester,
-                    onRetry = { viewModel.retry() }
+                    onRetry = { viewModel.retry() },
+                    onContinueWithoutPairing = onContinueWithoutPairing
                 )
             }
 
             is TvPairingUiState.Revoked -> {
                 RevokedView(
                     focusRequester = focusRequester,
-                    onPair = { viewModel.startPairing() }
+                    onPair = { viewModel.startPairing() },
+                    onContinueWithoutPairing = onContinueWithoutPairing
                 )
             }
         }
@@ -163,7 +169,8 @@ fun TvPairingScreen(
 private fun PairingActiveView(
     state: TvPairingUiState.WaitingForApproval,
     focusRequester: FocusRequester,
-    onRegenerate: () -> Unit
+    onRegenerate: () -> Unit,
+    onContinueWithoutPairing: () -> Unit
 ) {
     val minutes = state.secondsRemaining / 60
     val seconds = state.secondsRemaining % 60
@@ -320,13 +327,22 @@ private fun PairingActiveView(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // Botón Focusable con D-Pad
-            TvButton(
-                text = "Generar nuevo código",
-                icon = { Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) },
-                onClick = onRegenerate,
-                modifier = Modifier.focusRequester(focusRequester)
-            )
+            // Botones Focusables con D-Pad
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TvButton(
+                    text = "Generar nuevo código",
+                    icon = { Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) },
+                    onClick = onRegenerate,
+                    modifier = Modifier.focusRequester(focusRequester)
+                )
+                TvButton(
+                    text = "Entrar a la App sin vincular",
+                    onClick = onContinueWithoutPairing
+                )
+            }
         }
     }
 }
@@ -410,7 +426,8 @@ private fun ApprovedView(
 @Composable
 private fun ExpiredView(
     focusRequester: FocusRequester,
-    onRegenerate: () -> Unit
+    onRegenerate: () -> Unit,
+    onContinueWithoutPairing: () -> Unit
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -444,12 +461,18 @@ private fun ExpiredView(
 
         Spacer(modifier = Modifier.height(26.dp))
 
-        TvButton(
-            text = "Generar nuevo código",
-            icon = { Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) },
-            onClick = onRegenerate,
-            modifier = Modifier.focusRequester(focusRequester)
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            TvButton(
+                text = "Generar nuevo código",
+                icon = { Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) },
+                onClick = onRegenerate,
+                modifier = Modifier.focusRequester(focusRequester)
+            )
+            TvButton(
+                text = "Entrar sin vincular",
+                onClick = onContinueWithoutPairing
+            )
+        }
     }
 }
 
@@ -457,7 +480,8 @@ private fun ExpiredView(
 private fun NetworkErrorView(
     message: String,
     focusRequester: FocusRequester,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    onContinueWithoutPairing: () -> Unit
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -491,12 +515,18 @@ private fun NetworkErrorView(
 
         Spacer(modifier = Modifier.height(26.dp))
 
-        TvButton(
-            text = "Reintentar conexión",
-            icon = { Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) },
-            onClick = onRetry,
-            modifier = Modifier.focusRequester(focusRequester)
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            TvButton(
+                text = "Reintentar conexión",
+                icon = { Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) },
+                onClick = onRetry,
+                modifier = Modifier.focusRequester(focusRequester)
+            )
+            TvButton(
+                text = "Entrar a la App (Modo Offline)",
+                onClick = onContinueWithoutPairing
+            )
+        }
     }
 }
 
@@ -504,7 +534,8 @@ private fun NetworkErrorView(
 private fun ServerErrorView(
     message: String,
     focusRequester: FocusRequester,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    onContinueWithoutPairing: () -> Unit
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -538,19 +569,26 @@ private fun ServerErrorView(
 
         Spacer(modifier = Modifier.height(26.dp))
 
-        TvButton(
-            text = "Reintentar",
-            icon = { Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) },
-            onClick = onRetry,
-            modifier = Modifier.focusRequester(focusRequester)
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            TvButton(
+                text = "Reintentar",
+                icon = { Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) },
+                onClick = onRetry,
+                modifier = Modifier.focusRequester(focusRequester)
+            )
+            TvButton(
+                text = "Entrar a la App (Modo Local)",
+                onClick = onContinueWithoutPairing
+            )
+        }
     }
 }
 
 @Composable
 private fun RevokedView(
     focusRequester: FocusRequester,
-    onPair: () -> Unit
+    onPair: () -> Unit,
+    onContinueWithoutPairing: () -> Unit
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -584,12 +622,18 @@ private fun RevokedView(
 
         Spacer(modifier = Modifier.height(26.dp))
 
-        TvButton(
-            text = "Emparejar televisor",
-            icon = { Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) },
-            onClick = onPair,
-            modifier = Modifier.focusRequester(focusRequester)
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            TvButton(
+                text = "Emparejar televisor",
+                icon = { Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) },
+                onClick = onPair,
+                modifier = Modifier.focusRequester(focusRequester)
+            )
+            TvButton(
+                text = "Entrar sin vincular",
+                onClick = onContinueWithoutPairing
+            )
+        }
     }
 }
 

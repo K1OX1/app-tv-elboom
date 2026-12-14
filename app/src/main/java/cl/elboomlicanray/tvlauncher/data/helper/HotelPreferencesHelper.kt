@@ -51,6 +51,10 @@ class HotelPreferencesHelper @Inject constructor(
         private const val FILE_ACCOMMODATIONS = "cms_accommodations.json"
         private const val FILE_TOURIST_GUIDE = "cms_tourist_guide.json"
         private const val FILE_PROPERTY = "cms_property.json"
+        private const val FILE_WEATHER = "cms_weather.json"
+        private const val KEY_STANDALONE_MODE = "hotel_tv_standalone_mode"
+        private const val KEY_ENCRYPTED_STAY_SNAPSHOT = "encrypted_stay_snapshot"
+        private const val KEY_ENCRYPTED_STAY_UNIT = "encrypted_stay_snapshot_unit"
     }
 
     private val hardwareSalt: String by lazy {
@@ -312,6 +316,44 @@ class HotelPreferencesHelper @Inject constructor(
 
     fun getCachedPropertyJson(): String? = readCacheFile(FILE_PROPERTY)
     fun setCachedPropertyJson(json: String) = writeCacheFile(FILE_PROPERTY, json)
+
+    fun getCachedWeatherJson(): String? = readCacheFile(FILE_WEATHER)
+    fun setCachedWeatherJson(json: String) = writeCacheFile(FILE_WEATHER, json)
+
+    fun isStandaloneModeEnabled(): Boolean = prefs.getBoolean(KEY_STANDALONE_MODE, false)
+
+    fun setStandaloneModeEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_STANDALONE_MODE, enabled).commit()
+    }
+
+    fun saveEncryptedStaySnapshot(
+        unitId: Int,
+        rawJson: String,
+        securityManager: cl.elboomlicanray.tvlauncher.data.security.TvDeviceSecurityManager
+    ) {
+        val encrypted = securityManager.encryptString(rawJson) ?: return
+        prefs.edit()
+            .putString(KEY_ENCRYPTED_STAY_SNAPSHOT, encrypted)
+            .putInt(KEY_ENCRYPTED_STAY_UNIT, unitId)
+            .apply()
+    }
+
+    fun loadEncryptedStaySnapshot(
+        expectedUnitId: Int,
+        securityManager: cl.elboomlicanray.tvlauncher.data.security.TvDeviceSecurityManager
+    ): String? {
+        val savedUnit = prefs.getInt(KEY_ENCRYPTED_STAY_UNIT, -1)
+        if (savedUnit != expectedUnitId) return null
+        val encoded = prefs.getString(KEY_ENCRYPTED_STAY_SNAPSHOT, null) ?: return null
+        return securityManager.decryptString(encoded)
+    }
+
+    fun clearEncryptedStaySnapshot() {
+        prefs.edit()
+            .remove(KEY_ENCRYPTED_STAY_SNAPSHOT)
+            .remove(KEY_ENCRYPTED_STAY_UNIT)
+            .apply()
+    }
 
     // =========================================================================
     // OPTIMIZACIÓN HTTP: ETAG & LAST-MODIFIED METADATA

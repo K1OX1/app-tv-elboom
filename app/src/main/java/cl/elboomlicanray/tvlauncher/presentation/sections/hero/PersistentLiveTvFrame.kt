@@ -35,9 +35,11 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Text
+import cl.elboomlicanray.tvlauncher.R
 import coil.compose.AsyncImage
 import cl.elboomlicanray.tvlauncher.presentation.home.MainActivityEvents
 import cl.elboomlicanray.tvlauncher.presentation.theme.TvTokens
+import kotlinx.coroutines.delay
 
 /**
  * Cuadro Persistente de TV en Vivo (PersistentLiveTvFrame).
@@ -52,6 +54,7 @@ fun PersistentLiveTvFrame(
     onOpenFullscreen: () -> Unit,
     modifier: Modifier = Modifier,
     isPlaybackActive: Boolean = true,
+    isModalOverlayOpen: Boolean = false,
     selectedLanguage: String = "ES"
 ) {
     val context = LocalContext.current
@@ -91,7 +94,8 @@ fun PersistentLiveTvFrame(
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
     }
     var suspended by remember { mutableStateOf(false) }
-    val playbackAllowed = isPlaybackActive && isResumed && !suspended
+    val allowEngineAlive = isPlaybackActive && isResumed && !suspended
+    val shouldActivelyPlay = allowEngineAlive && !isModalOverlayOpen
 
     // A released player owns no decoder or sample buffers while another screen is open.
     fun releasePreview() {
@@ -101,9 +105,32 @@ fun PersistentLiveTvFrame(
         previous?.release()
     }
 
-    LaunchedEffect(isPlaybackActive, isResumed) {
-        if (isPlaybackActive && isResumed) suspended = false
+    LaunchedEffect(isPlaybackActive, isResumed, isModalOverlayOpen) {
+        if (isPlaybackActive && isResumed && !isModalOverlayOpen) {
+            suspended = false
+        }
     }
+
+    // Pausar sin destruir decoders al entrar brevemente a una sección para reanudación instantánea (< 50ms);
+    // si permanece más de 45s en modales, liberar hardware para conservar recursos.
+    LaunchedEffect(shouldActivelyPlay, allowEngineAlive) {
+        val player = exoPlayer ?: return@LaunchedEffect
+        if (shouldActivelyPlay) {
+            player.volume = 1f
+            player.playWhenReady = true
+            player.play()
+        } else if (allowEngineAlive) {
+            player.volume = 0f
+            player.playWhenReady = false
+            player.pause()
+            delay(45_000L)
+            if (exoPlayer === player && !shouldActivelyPlay) {
+                suspended = true
+                releasePreview()
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         MainActivityEvents.releaseDecodersEvents.collect {
             suspended = true
@@ -119,9 +146,9 @@ fun PersistentLiveTvFrame(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    DisposableEffect(context, activeChStream, playbackAllowed) {
+    DisposableEffect(context, activeChStream, allowEngineAlive) {
         isVideoReady = false
-        val player = if (playbackAllowed) {
+        val player = if (allowEngineAlive) {
             cl.elboomlicanray.tvlauncher.presentation.playback.createTvPlayer(context, preview = true)
         } else null
         exoPlayer = player
@@ -131,22 +158,30 @@ fun PersistentLiveTvFrame(
                 if (exoPlayer === player) isVideoReady = playbackState == Player.STATE_READY
             }
             override fun onPlayerError(error: PlaybackException) {
-                if (player == null || exoPlayer !== player || fallbackAttempted) return
+                if (player == null || exoPlayer !== player) return
+                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                    player.seekToDefaultPosition()
+                    player.prepare()
+                    if (shouldActivelyPlay) player.play()
+                    return
+                }
+                if (fallbackAttempted) return
                 fallbackAttempted = true
                 player.setMediaItem(MediaItem.fromUri(fallbackUri))
                 player.prepare()
-                player.play()
+                if (shouldActivelyPlay) player.play()
             }
         }
         player?.apply {
             addListener(listener)
+            volume = if (shouldActivelyPlay) 1f else 0f
+            playWhenReady = shouldActivelyPlay
             setMediaItem(MediaItem.fromUri(activeChStream))
             prepare()
-            play()
+            if (shouldActivelyPlay) play()
         }
         onDispose {
             player?.removeListener(listener)
-            // Lifecycle/app-launch handling may have already released this instance.
             if (player != null && exoPlayer === player) releasePreview()
         }
     }
@@ -234,7 +269,7 @@ fun PersistentLiveTvFrame(
             if (placeholderAlpha > 0.01f) {
                 val placeholderReq = remember(context) {
                     coil.request.ImageRequest.Builder(context)
-                        .data("https://images.unsplash.com/photo-1506744038136-46273834b3fb?q=80&w=640&auto=format&fit=crop")
+                        .data(R.drawable.bg_stay_cinematic)
                         .size(640, 360)
                         .precision(coil.size.Precision.INEXACT)
                         .bitmapConfig(android.graphics.Bitmap.Config.RGB_565)
