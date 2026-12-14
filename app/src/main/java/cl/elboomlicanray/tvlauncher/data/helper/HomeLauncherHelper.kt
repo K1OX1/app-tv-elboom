@@ -110,6 +110,42 @@ object HomeLauncherHelper {
         cl.elboomlicanray.tvlauncher.service.KioskState.adminHomeBypassUntilMs = System.currentTimeMillis() + 120_000L
         val intents = listOf(
             Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) },
+            Intent().setComponent(
+                android.content.ComponentName(
+                    "com.android.tv.settings",
+                    "com.android.tv.settings.system.development.DevelopmentActivity"
+                )
+            ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) },
+            Intent().setComponent(
+                android.content.ComponentName(
+                    "com.android.settings",
+                    "com.android.settings.Settings\$DevelopmentSettingsDashboardActivity"
+                )
+            ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) },
+            Intent(Settings.ACTION_DEVICE_INFO_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) },
+            Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        )
+        for (intent in intents) {
+            try {
+                if (intent.resolveActivity(context.packageManager) != null) {
+                    context.startActivity(intent)
+                    return true
+                }
+            } catch (_: Throwable) {}
+        }
+        return false
+    }
+
+    fun openDeviceAboutSettings(context: Context): Boolean {
+        cl.elboomlicanray.tvlauncher.service.KioskState.adminHomeBypassUntilMs = System.currentTimeMillis() + 120_000L
+        val intents = listOf(
+            Intent(Settings.ACTION_DEVICE_INFO_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) },
+            Intent().setComponent(
+                android.content.ComponentName(
+                    "com.android.tv.settings",
+                    "com.android.tv.settings.about.AboutActivity"
+                )
+            ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) },
             Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
         )
         for (intent in intents) {

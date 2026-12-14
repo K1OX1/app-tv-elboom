@@ -74,6 +74,7 @@ class ZappingKioskAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        KioskState.isAccessibilityServiceConnected = true
         KioskState.isHomeGuardEnabled = HotelPreferencesHelper.isHomeGuardEnabledStatic(this)
         KioskState.isZappingRemapEnabled = HotelPreferencesHelper.isZappingRemapEnabledStatic(this)
         try {
@@ -128,6 +129,16 @@ class ZappingKioskAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         Log.w(TAG, "ZappingKioskAccessibilityService interrumpido")
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        KioskState.isAccessibilityServiceConnected = false
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        KioskState.isAccessibilityServiceConnected = false
+        super.onDestroy()
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {

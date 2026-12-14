@@ -7,7 +7,10 @@ import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.lifecycle.lifecycleScope
 import androidx.tv.material3.ExperimentalTvMaterial3Api
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import cl.elboomlicanray.tvlauncher.presentation.home.HomeScreen
 import cl.elboomlicanray.tvlauncher.presentation.home.MainActivityEvents
 import cl.elboomlicanray.tvlauncher.presentation.theme.ElBoomTvTheme
@@ -50,11 +53,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        val homeGuard = cl.elboomlicanray.tvlauncher.data.helper.HotelPreferencesHelper.isHomeGuardEnabledStatic(this)
+        val zappingRemap = cl.elboomlicanray.tvlauncher.data.helper.HotelPreferencesHelper.isZappingRemapEnabledStatic(this)
         cl.elboomlicanray.tvlauncher.service.KioskState.isZappingForeground = false
-        cl.elboomlicanray.tvlauncher.service.KioskState.isHomeGuardEnabled =
-            cl.elboomlicanray.tvlauncher.data.helper.HotelPreferencesHelper.isHomeGuardEnabledStatic(this)
-        cl.elboomlicanray.tvlauncher.service.KioskState.isZappingRemapEnabled =
-            cl.elboomlicanray.tvlauncher.data.helper.HotelPreferencesHelper.isZappingRemapEnabledStatic(this)
+        cl.elboomlicanray.tvlauncher.service.KioskState.isHomeGuardEnabled = homeGuard
+        cl.elboomlicanray.tvlauncher.service.KioskState.isZappingRemapEnabled = zappingRemap
+
+        if (homeGuard || zappingRemap) {
+            val appCtx = applicationContext
+            lifecycleScope.launch(Dispatchers.IO) {
+                cl.elboomlicanray.tvlauncher.data.helper.KioskPermissionHelper.tryAutoEnableSilently(appCtx)
+                cl.elboomlicanray.tvlauncher.service.KioskShellCommander.probeInBackground(appCtx)
+            }
+        }
     }
 
     /**

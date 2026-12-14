@@ -2,6 +2,7 @@ package cl.elboomlicanray.tvlauncher
 
 import android.media.tv.TvInputInfo
 import android.media.tv.TvInputManager
+import cl.elboomlicanray.tvlauncher.data.helper.KioskPermissionHelper
 import cl.elboomlicanray.tvlauncher.data.helper.TvInputSourceHelper
 import cl.elboomlicanray.tvlauncher.data.repository.HotelTvRepository
 import cl.elboomlicanray.tvlauncher.domain.model.GuestStayInfo
@@ -157,5 +158,24 @@ class LauncherUpgradesTest {
         val sameDay = HotelTvRepository.sanitizeCachedStayIfPastCheckout(expiredStay.copy(checkoutDate = "2026-12-14"), todayIso = "2026-12-14")
         assertTrue(sameDay.isOccupied)
         assertEquals("Huésped Anterior", sameDay.guestFullName)
+    }
+
+    @Test
+    fun mergeAccessibilityServicesPreservesExistingAndDeduplicates() {
+        assertEquals(
+            KioskPermissionHelper.SERVICE_FLAT_COMPONENT,
+            KioskPermissionHelper.mergeAccessibilityServices(null)
+        )
+        assertEquals(
+            KioskPermissionHelper.SERVICE_FLAT_COMPONENT,
+            KioskPermissionHelper.mergeAccessibilityServices("null : : ")
+        )
+        val combined = KioskPermissionHelper.mergeAccessibilityServices(
+            "com.google.android.marvin.talkback/.TalkBackService:${KioskPermissionHelper.SERVICE_FLAT_COMPONENT}:com.google.android.marvin.talkback/.TalkBackService"
+        )
+        assertEquals(
+            "com.google.android.marvin.talkback/.TalkBackService:${KioskPermissionHelper.SERVICE_FLAT_COMPONENT}",
+            combined
+        )
     }
 }

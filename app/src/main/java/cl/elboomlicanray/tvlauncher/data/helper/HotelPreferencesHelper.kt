@@ -36,6 +36,8 @@ class HotelPreferencesHelper @Inject constructor(
         private const val KEY_UNIT_TOKEN = "hotel_tv_unit_token"
         private const val KEY_HOME_GUARD_ENABLED = "kiosk_home_guard_enabled"
         private const val KEY_ZAPPING_REMAP_ENABLED = "kiosk_zapping_remap_enabled"
+        private const val KEY_SAVED_STOCK_LAUNCHER_PKG = "kiosk_saved_stock_launcher_pkg"
+        private const val KEY_LAUNCH_ON_BOOT_ENABLED = "kiosk_launch_on_boot_enabled"
 
         fun isHomeGuardEnabledStatic(context: Context): Boolean {
             return context.getSharedPreferences("elboom_hotel_tv_prefs", Context.MODE_PRIVATE)
@@ -45,6 +47,33 @@ class HotelPreferencesHelper @Inject constructor(
         fun isZappingRemapEnabledStatic(context: Context): Boolean {
             return context.getSharedPreferences("elboom_hotel_tv_prefs", Context.MODE_PRIVATE)
                 .getBoolean(KEY_ZAPPING_REMAP_ENABLED, true)
+        }
+
+        fun getSavedStockLauncherPackageStatic(context: Context): String? {
+            return context.getSharedPreferences("elboom_hotel_tv_prefs", Context.MODE_PRIVATE)
+                .getString(KEY_SAVED_STOCK_LAUNCHER_PKG, null)
+                ?.takeIf { it.isNotBlank() }
+        }
+
+        fun setSavedStockLauncherPackageStatic(context: Context, packageName: String?) {
+            val prefs = context.getSharedPreferences("elboom_hotel_tv_prefs", Context.MODE_PRIVATE)
+            if (packageName.isNullOrBlank()) {
+                prefs.edit().remove(KEY_SAVED_STOCK_LAUNCHER_PKG).apply()
+            } else {
+                prefs.edit().putString(KEY_SAVED_STOCK_LAUNCHER_PKG, packageName.trim()).apply()
+            }
+        }
+
+        fun isLaunchOnBootEnabledStatic(context: Context): Boolean {
+            return context.getSharedPreferences("elboom_hotel_tv_prefs", Context.MODE_PRIVATE)
+                .getBoolean(KEY_LAUNCH_ON_BOOT_ENABLED, true)
+        }
+
+        fun setLaunchOnBootEnabledStatic(context: Context, enabled: Boolean) {
+            context.getSharedPreferences("elboom_hotel_tv_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_LAUNCH_ON_BOOT_ENABLED, enabled)
+                .apply()
         }
 
         // Nombres de archivos de caché en disco para mantener el heap de RAM limpio
