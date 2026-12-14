@@ -654,9 +654,9 @@ fun AdminSettingsDialog(
                                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                                         ) {
                                             AdminSecurityFeatureCard(
-                                                title = "🛡️ Kiosco Zapping TV",
-                                                description = "Bloquea el botón Home para que la TV siempre vuelva a El Boom TV y gestiona el lanzamiento directo de canales en vivo.",
-                                                actionLabel = "Abrir Ajustes de Kiosco",
+                                                title = "🛡️ Launcher Predeterminado & Kiosco Zapping",
+                                                description = "Configura El Boom como App de Inicio predeterminada, activa Accesibilidad para capturar Home/Atrás y habilita el remapeo Arriba/Abajo a CH+/CH-.",
+                                                actionLabel = "Configurar Launcher y Kiosco",
                                                 modifier = Modifier.weight(1f),
                                                 onClick = {
                                                     onDismiss()

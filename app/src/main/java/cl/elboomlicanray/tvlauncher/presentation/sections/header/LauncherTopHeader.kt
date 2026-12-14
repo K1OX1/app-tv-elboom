@@ -25,7 +25,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import cl.elboomlicanray.tvlauncher.R
+import cl.elboomlicanray.tvlauncher.data.helper.ConnectedTvInput
+import cl.elboomlicanray.tvlauncher.data.helper.RemoteBatteryStatus
 import cl.elboomlicanray.tvlauncher.domain.model.TvConnectionState
+import cl.elboomlicanray.tvlauncher.presentation.components.TvBatteryIcon
 import cl.elboomlicanray.tvlauncher.presentation.components.TvIcon
 import cl.elboomlicanray.tvlauncher.presentation.theme.TvTokens
 import kotlinx.coroutines.Job
@@ -54,7 +57,11 @@ fun LauncherTopHeader(
     weatherDescription: String = "Lican Ray",
     connectionState: TvConnectionState = TvConnectionState.CONNECTED,
     unitName: String = "Cabaña N°1",
+    connectedInputs: List<ConnectedTvInput> = emptyList(),
+    remoteBattery: RemoteBatteryStatus = RemoteBatteryStatus(),
     modifier: Modifier = Modifier,
+    onInputsClick: () -> Unit = {},
+    onBatteryClick: () -> Unit = {},
     onWeatherClick: () -> Unit = {},
     onLanguageClick: () -> Unit = {},
     onConnectionIndicatorClick: () -> Unit = {},
@@ -181,12 +188,139 @@ fun LauncherTopHeader(
         Spacer(modifier = Modifier.weight(1f))
 
         // =========================================================================
-        // 2. DERECHA: INDICADOR CONEXIÓN, HORA, FECHA, CLIMA Y SELECTOR DE IDIOMA
+        // 2. DERECHA: FUENTES HDMI, BATERÍA CONTROL, CONEXIÓN, HORA, CLIMA E IDIOMA
         // =========================================================================
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // BOTÓN FUENTES EXTERNAS (HDMI CONECTADOS)
+            val inputInteraction = remember { MutableInteractionSource() }
+            val isInputFocused by inputInteraction.collectIsFocusedAsState()
+            val inputScale by animateFloatAsState(
+                targetValue = if (isInputFocused) 1.05f else 1.0f,
+                animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f),
+                label = "inputs_scale"
+            )
+            val hasConnectedInputs = connectedInputs.isNotEmpty()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .graphicsLayer { scaleX = inputScale; scaleY = inputScale }
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        when {
+                            isInputFocused -> Color(0x3300E5FF)
+                            hasConnectedInputs -> Color(0x260EA5E9)
+                            else -> Color.White.copy(alpha = 0.07f)
+                        },
+                        RoundedCornerShape(50)
+                    )
+                    .border(
+                        width = if (isInputFocused) 1.5.dp else 1.dp,
+                        color = when {
+                            isInputFocused -> TvTokens.CyanNeon
+                            hasConnectedInputs -> Color(0x8038BDF8)
+                            else -> Color.White.copy(alpha = 0.16f)
+                        },
+                        shape = RoundedCornerShape(50)
+                    )
+                    .focusable(interactionSource = inputInteraction)
+                    .onKeyEvent { keyEvent ->
+                        val code = keyEvent.nativeKeyEvent.keyCode
+                        if (code == android.view.KeyEvent.KEYCODE_DPAD_CENTER || code == android.view.KeyEvent.KEYCODE_ENTER || code == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                            if (keyEvent.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) {
+                                onInputsClick()
+                            }
+                            true
+                        } else false
+                    }
+                    .clickable(interactionSource = inputInteraction, indication = null, onClick = onInputsClick)
+                    .padding(horizontal = 9.dp, vertical = 5.dp)
+            ) {
+                TvIcon(
+                    name = "hdmi",
+                    size = 13.dp,
+                    color = if (isInputFocused || hasConnectedInputs) TvTokens.CyanNeon else Color.White.copy(alpha = 0.85f)
+                )
+                Text(
+                    text = if (hasConnectedInputs) "HDMI (${connectedInputs.size})" else "HDMI",
+                    color = if (isInputFocused) TvTokens.CyanNeon else Color.White.copy(alpha = 0.90f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
+            // INDICADOR DE BATERÍA DEL CONTROL REMOTO
+            val batteryInteraction = remember { MutableInteractionSource() }
+            val isBatteryFocused by batteryInteraction.collectIsFocusedAsState()
+            val batteryScale by animateFloatAsState(
+                targetValue = if (isBatteryFocused) 1.05f else 1.0f,
+                animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f),
+                label = "battery_scale"
+            )
+            val batteryPct = remoteBattery.primaryPercent
+            val batteryAccent = when {
+                isBatteryFocused -> TvTokens.CyanNeon
+                batteryPct == null -> Color.White.copy(alpha = 0.78f)
+                batteryPct <= 15 -> Color(0xFFEF4444)
+                batteryPct <= 30 -> Color(0xFFFBBF24)
+                else -> Color(0xFF34D399)
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .graphicsLayer { scaleX = batteryScale; scaleY = batteryScale }
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        when {
+                            isBatteryFocused -> Color(0x3300E5FF)
+                            remoteBattery.isLowBattery -> Color(0x33EF4444)
+                            else -> Color.White.copy(alpha = 0.07f)
+                        },
+                        RoundedCornerShape(50)
+                    )
+                    .border(
+                        width = if (isBatteryFocused) 1.5.dp else 1.dp,
+                        color = when {
+                            isBatteryFocused -> TvTokens.CyanNeon
+                            remoteBattery.isLowBattery -> Color(0x99EF4444)
+                            else -> Color.White.copy(alpha = 0.16f)
+                        },
+                        shape = RoundedCornerShape(50)
+                    )
+                    .focusable(interactionSource = batteryInteraction)
+                    .onKeyEvent { keyEvent ->
+                        val code = keyEvent.nativeKeyEvent.keyCode
+                        if (code == android.view.KeyEvent.KEYCODE_DPAD_CENTER || code == android.view.KeyEvent.KEYCODE_ENTER || code == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                            if (keyEvent.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) {
+                                onBatteryClick()
+                            }
+                            true
+                        } else false
+                    }
+                    .clickable(interactionSource = batteryInteraction, indication = null, onClick = onBatteryClick)
+                    .padding(horizontal = 9.dp, vertical = 5.dp)
+            ) {
+                TvBatteryIcon(
+                    percent = batteryPct,
+                    size = 15.dp,
+                    color = batteryAccent
+                )
+                Text(
+                    text = batteryPct?.let { "$it%" } ?: "--%",
+                    color = if (isBatteryFocused) TvTokens.CyanNeon else batteryAccent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
             // =====================================================================
             // INDICADOR VISUAL DE CONEXIÓN (PUNTO VERDE 🟢 / ROJO 🔴)
             // =====================================================================
@@ -201,7 +335,7 @@ fun LauncherTopHeader(
                 else -> Color(0xFF94A3B8)
             }, animationSpec = tween(150), label = "connection")
 
-            val statusText = if (isConnected) "Conexión a elboom.cl" else "Conexión al servidor"
+            val statusText = if (isConnected) "elboom.cl" else "Sin red"
 
             val statusPulse = rememberInfiniteTransition(label = "conn_dot_pulse")
             val dotPulseAlpha by statusPulse.animateFloat(
@@ -216,7 +350,7 @@ fun LauncherTopHeader(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
                     .background(
@@ -228,7 +362,7 @@ fun LauncherTopHeader(
                         color = if (isConnected) Color.White.copy(alpha = 0.16f) else Color(0xFFEF4444).copy(alpha = 0.6f),
                         shape = RoundedCornerShape(50)
                     )
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .padding(horizontal = 9.dp, vertical = 5.dp)
             ) {
                 // Punto de estado con pulso respiratorio GPU-only (0 recomposiciones)
                 Box(
@@ -245,7 +379,9 @@ fun LauncherTopHeader(
                     text = statusText,
                     color = if (isConnected) Color.White.copy(alpha = 0.85f) else Color(0xFFFCA5A5),
                     fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
 

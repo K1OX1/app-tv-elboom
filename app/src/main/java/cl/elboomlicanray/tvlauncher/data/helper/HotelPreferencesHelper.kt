@@ -34,6 +34,18 @@ class HotelPreferencesHelper @Inject constructor(
         private const val KEY_SELECTED_LANGUAGE = "hotel_tv_selected_language"
         private const val DEFAULT_LANGUAGE = "ES"
         private const val KEY_UNIT_TOKEN = "hotel_tv_unit_token"
+        private const val KEY_HOME_GUARD_ENABLED = "kiosk_home_guard_enabled"
+        private const val KEY_ZAPPING_REMAP_ENABLED = "kiosk_zapping_remap_enabled"
+
+        fun isHomeGuardEnabledStatic(context: Context): Boolean {
+            return context.getSharedPreferences("elboom_hotel_tv_prefs", Context.MODE_PRIVATE)
+                .getBoolean(KEY_HOME_GUARD_ENABLED, true)
+        }
+
+        fun isZappingRemapEnabledStatic(context: Context): Boolean {
+            return context.getSharedPreferences("elboom_hotel_tv_prefs", Context.MODE_PRIVATE)
+                .getBoolean(KEY_ZAPPING_REMAP_ENABLED, true)
+        }
 
         // Nombres de archivos de caché en disco para mantener el heap de RAM limpio
         private const val FILE_ACCOMMODATIONS = "cms_accommodations.json"
@@ -364,5 +376,23 @@ class HotelPreferencesHelper @Inject constructor(
 
     fun setUnitForceClean(unitId: Int, forceClean: Boolean) {
         prefs.edit().putBoolean("unit_force_clean_$unitId", forceClean).apply()
+    }
+
+    // =========================================================================
+    // KIOSCO LAUNCHER PREDETERMINADO & REMAPEO ZAPPING
+    // =========================================================================
+
+    fun isHomeGuardEnabled(): Boolean = prefs.getBoolean(KEY_HOME_GUARD_ENABLED, true)
+
+    fun setHomeGuardEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_HOME_GUARD_ENABLED, enabled).apply()
+        cl.elboomlicanray.tvlauncher.service.KioskState.isHomeGuardEnabled = enabled
+    }
+
+    fun isZappingRemapEnabled(): Boolean = prefs.getBoolean(KEY_ZAPPING_REMAP_ENABLED, true)
+
+    fun setZappingRemapEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_ZAPPING_REMAP_ENABLED, enabled).apply()
+        cl.elboomlicanray.tvlauncher.service.KioskState.isZappingRemapEnabled = enabled
     }
 }

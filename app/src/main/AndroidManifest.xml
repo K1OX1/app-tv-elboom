@@ -12,6 +12,21 @@
     <uses-feature
         android:name="android.software.leanback"
         android:required="false" />
+    <uses-feature
+        android:name="android.hardware.bluetooth"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.bluetooth_le"
+        android:required="false" />
+
+    <!-- Permisos de Bluetooth para lectura de batería del control remoto conectado -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
     <!-- Permisos de Sistema para Kiosco y Remapeo de Teclas -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -88,6 +103,14 @@
             </intent-filter>
 
         </activity>
+
+        <!-- Actividad integrada para mostrar entradas HDMI / fuentes externas vía Android TV Input Framework -->
+        <activity
+            android:name=".presentation.inputs.HdmiInputActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode" />
 
         <!-- Reproductor de video dedicado en proceso aislado (:video) para liberar 100% de RAM al cerrar -->
         <activity

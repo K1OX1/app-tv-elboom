@@ -51,6 +51,10 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         cl.elboomlicanray.tvlauncher.service.KioskState.isZappingForeground = false
+        cl.elboomlicanray.tvlauncher.service.KioskState.isHomeGuardEnabled =
+            cl.elboomlicanray.tvlauncher.data.helper.HotelPreferencesHelper.isHomeGuardEnabledStatic(this)
+        cl.elboomlicanray.tvlauncher.service.KioskState.isZappingRemapEnabled =
+            cl.elboomlicanray.tvlauncher.data.helper.HotelPreferencesHelper.isZappingRemapEnabledStatic(this)
     }
 
     /**

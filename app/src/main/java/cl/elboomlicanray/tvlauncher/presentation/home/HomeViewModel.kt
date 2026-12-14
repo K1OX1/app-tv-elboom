@@ -156,6 +156,18 @@ class HomeViewModel @Inject constructor(
             }
         }
 
+        viewModelScope.launch {
+            cl.elboomlicanray.tvlauncher.data.helper.TvInputSourceHelper.observeConnectedInputs(context).collect { inputs ->
+                _uiState.update { it.copy(connectedInputs = inputs) }
+            }
+        }
+
+        viewModelScope.launch {
+            cl.elboomlicanray.tvlauncher.data.helper.RemoteBatteryMonitor.observeRemoteBattery(context).collect { battery ->
+                _uiState.update { it.copy(remoteBattery = battery) }
+            }
+        }
+
         if (!hasValidLocalSession()) {
             _uiState.update {
                 it.copy(
@@ -318,6 +330,17 @@ class HomeViewModel @Inject constructor(
                         currentCabinDetails = currentCabin
                     )
                 }
+                if (currentCabin != null) {
+                    val ytUrl = currentCabin.videoUrl.takeIf { it.isNotBlank() }
+                        ?: currentCabin.youtubeVideoId.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/watch?v=$it" }
+                    viewModelScope.launch(Dispatchers.IO) {
+                        cl.elboomlicanray.tvlauncher.presentation.modals.stay.CabinMediaPrefetcher.prefetchCabinToDisk(
+                            context = context,
+                            allImages = currentCabin.images,
+                            youtubeUrl = ytUrl
+                        )
+                    }
+                }
             }
 
             // 4. Guía Turística Dinámica (Termas, Senderos, Playas, Actividades)
@@ -462,6 +485,17 @@ class HomeViewModel @Inject constructor(
                 configuredUnit = unit,
                 currentCabinDetails = currentCabin ?: it.currentCabinDetails
             )
+        }
+        if (currentCabin != null) {
+            val ytUrl = currentCabin.videoUrl.takeIf { it.isNotBlank() }
+                ?: currentCabin.youtubeVideoId.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/watch?v=$it" }
+            viewModelScope.launch(Dispatchers.IO) {
+                cl.elboomlicanray.tvlauncher.presentation.modals.stay.CabinMediaPrefetcher.prefetchCabinToDisk(
+                    context = context,
+                    allImages = currentCabin.images,
+                    youtubeUrl = ytUrl
+                )
+            }
         }
         refreshHotelAndWeatherData()
     }
@@ -773,5 +807,18 @@ class HomeViewModel @Inject constructor(
 
     fun closeConnectionStatusDialog() {
         _uiState.update { it.copy(isConnectionStatusDialogOpen = false) }
+    }
+
+    fun refreshHardwareIndicators() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val inputs = cl.elboomlicanray.tvlauncher.data.helper.TvInputSourceHelper.getConnectedExternalInputs(context)
+            val battery = cl.elboomlicanray.tvlauncher.data.helper.RemoteBatteryMonitor.readConnectedRemotes(context)
+            _uiState.update { it.copy(connectedInputs = inputs, remoteBattery = battery) }
+        }
+    }
+
+    fun switchToTvInput(input: cl.elboomlicanray.tvlauncher.data.helper.ConnectedTvInput): Boolean {
+        onUserInteraction()
+        return cl.elboomlicanray.tvlauncher.data.helper.TvInputSourceHelper.switchToInput(context, input)
     }
 }

@@ -52,12 +52,24 @@ class VideoPlayerActivity : Activity() {
         private const val TAG = "VideoPlayerActivity"
         private const val EXTRA_TITLE = "extra_title"
         private const val EXTRA_VIDEO_URL = "extra_video_url"
+        private const val EXTRA_PREEXTRACTED_STREAMS = "extra_preextracted_streams"
 
         fun launch(context: Context, title: String, videoUrl: String) {
             try {
+                val ytId = extractYoutubeVideoId(videoUrl)
+                val cachedStreams = if (ytId != null) {
+                    NewPipeYoutubeExtractor.getCachedSerializedCandidates(
+                        youtubeUrl = "https://www.youtube.com/watch?v=$ytId",
+                        preferLowPower = isLowMemoryTv(context)
+                    )
+                } else null
+
                 val intent = Intent(context, VideoPlayerActivity::class.java).apply {
                     putExtra(EXTRA_TITLE, title)
                     putExtra(EXTRA_VIDEO_URL, videoUrl)
+                    if (!cachedStreams.isNullOrBlank()) {
+                        putExtra(EXTRA_PREEXTRACTED_STREAMS, cachedStreams)
+                    }
                     if (context !is Activity) {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
@@ -236,8 +248,15 @@ class VideoPlayerActivity : Activity() {
 
         val youtubeId = extractYoutubeVideoId(videoUrl)
         activeFallbackYoutubeId = youtubeId
+        val preExtracted = NewPipeYoutubeExtractor.deserializeCandidates(
+            intent.getStringExtra(EXTRA_PREEXTRACTED_STREAMS)
+        )
 
-        if (youtubeId != null) {
+        if (preExtracted.isNotEmpty()) {
+            activeCandidates = preExtracted
+            currentCandidateIndex = 0
+            startCandidateAt(0)
+        } else if (youtubeId != null) {
             val lowRam = isLowMemoryTv(this)
             Thread({
                 val candidates = try {
@@ -341,23 +360,24 @@ class VideoPlayerActivity : Activity() {
     private fun setupYoutubeWebView(root: FrameLayout, youtubeId: String) {
         try {
             val lowRam = isLowMemoryTv(this)
-            val quality = if (lowRam) "small" else "medium" // 360p en baja RAM, 480p en normal para fluidez total
+            val quality = if (lowRam) "medium" else "hd720"
             val embedUrl = "https://www.youtube.com/embed/$youtubeId" +
-                "?autoplay=1&controls=0&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3&fs=0&disablekb=1&vq=$quality&origin=https://elboom.cl"
+                "?autoplay=1&controls=0&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3&fs=0&disablekb=1&cc_load_policy=0&hl=es&cc_lang_pref=es&persist_hl=1&enablejsapi=1&vq=$quality&origin=https://elboom.cl"
 
             // Usar loadDataWithBaseURL("https://elboom.cl/", ...) envía el Referer/Origin requerido por YouTube y evita Error 153
             val html = """
                 <!DOCTYPE html>
-                <html>
+                <html lang="es">
                 <head>
                     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
                     <style>
                         * { margin: 0; padding: 0; box-sizing: border-box; }
                         html, body, iframe { width: 100%; height: 100%; background: #000; border: 0; overflow: hidden; }
+                        .ytp-caption-window-container, .captions-text { display: none !important; opacity: 0 !important; }
                     </style>
                 </head>
                 <body>
-                    <iframe src="$embedUrl" allow="autoplay; encrypted-media; fullscreen" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+                    <iframe id="ytplayer" src="$embedUrl" allow="autoplay; encrypted-media; fullscreen" referrerpolicy="strict-origin-when-cross-origin"></iframe>
                 </body>
                 </html>
             """.trimIndent()
@@ -434,6 +454,7 @@ class VideoPlayerActivity : Activity() {
         try {
             val httpFactory = DefaultHttpDataSource.Factory()
                 .setUserAgent(NewPipeYoutubeExtractor.USER_AGENT)
+                .setDefaultRequestProperties(mapOf("Accept-Language" to "es-419,es;q=0.9"))
                 .setAllowCrossProtocolRedirects(true)
                 .setConnectTimeoutMs(10_000)
                 .setReadTimeoutMs(12_000)
@@ -500,6 +521,7 @@ class VideoPlayerActivity : Activity() {
                 this.player = player
                 useController = false
                 keepScreenOn = true
+                subtitleView?.visibility = View.GONE
                 setShutterBackgroundColor(Color.BLACK)
                 layoutParams = FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,

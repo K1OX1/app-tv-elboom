@@ -15,16 +15,21 @@ import coil.size.Dimension
 import coil.size.Precision
 import coil.size.Size
 import dagger.hilt.android.HiltAndroidApp
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 
 /**
  * Aplicación principal con Hilt y configuración optimizada de Coil para TV.
  *
- * Optimizaciones quirúrgicas para Android TV de 1GB-2GB RAM:
- * 1. Caché en memoria limitado a 8/16 MiB para prevenir OOM ante decodificación de galerías HD.
- * 2. RGB_565 forzado para reducir consumo de RAM por píxel en un 50% frente a ARGB_8888.
- * 3. Purga agresiva en onTrimMemory ante TRIM_MEMORY_UI_HIDDEN (ej. cuando se abre Zapping/Netflix),
- *    permitiendo que las apps de streaming externas dispongan de toda la memoria física del TV.
- * 4. Aislamiento seguro del proceso `:video` (sufijo WebView en Android 9+ y arranque liviano sin Firebase).
+ * Optimizaciones para Android TV (Android 8 a 15):
+ * 1. Límite estricto a Full HD (1920x1080 máximo) para evitar decodificar fotos 4K/8K crudas.
+ * 2. Disco cache persistente de 96 MiB y memoria RAM suficiente para galerías pre-cargadas fluidas.
+ * 3. Cliente OkHttp con concurrencia controlada, User-Agent y reintento automático para evitar
+ *    pantallas negras por bloqueos o cortes en host externos (i.postimg.cc).
+ * 4. RGB_565 (50% menos RAM por píxel) y allowHardware(false) para cero texturas GPU corruptas/negras.
+ * 5. Purga inmediata de RAM al pasar a segundo plano (onTrimMemory / TRIM_MEMORY_UI_HIDDEN).
  */
 @HiltAndroidApp
 class TvLauncherApp : Application(), ImageLoaderFactory {
@@ -36,13 +41,11 @@ class TvLauncherApp : Application(), ImageLoaderFactory {
 
         val processName = resolveCurrentProcessName()
         if (processName.endsWith(":video")) {
-            // Requerido en Android 9+ (API 28+) para evitar crash fatal si WebView se usa como fallback en :video
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 try {
                     WebView.setDataDirectorySuffix("video")
                 } catch (_: Throwable) {}
             }
-            // No inicializar Firebase ni tareas de launcher en el proceso efímero de video
             return
         }
 
@@ -66,34 +69,75 @@ class TvLauncherApp : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader {
         val lowRam = cl.elboomlicanray.tvlauncher.presentation.playback.isLowMemoryTv(this)
+        val coilDispatcher = Dispatcher().apply {
+            maxRequests = 10
+            maxRequestsPerHost = 4
+        }
+        val coilHttpClient = OkHttpClient.Builder()
+            .dispatcher(coilDispatcher)
+            .connectionPool(ConnectionPool(6, 60, TimeUnit.SECONDS))
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .addInterceptor { chain ->
+                val req = chain.request().newBuilder()
+                    .header(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android 11; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+                    )
+                    .build()
+                var lastErr: java.io.IOException? = null
+                var attempt = 0
+                while (attempt < 2) {
+                    try {
+                        val response = chain.proceed(req)
+                        if (response.isSuccessful || response.code in 400..404) {
+                            return@addInterceptor response
+                        }
+                        response.close()
+                    } catch (e: java.io.IOException) {
+                        lastErr = e
+                    }
+                    attempt++
+                    if (attempt < 2) {
+                        try { Thread.sleep(250L) } catch (_: InterruptedException) {}
+                    }
+                }
+                lastErr?.let { throw it }
+                chain.proceed(req)
+            }
+            .build()
+
         val loader = ImageLoader.Builder(this)
+            .okHttpClient(coilHttpClient)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizeBytes(if (lowRam) 8 * 1024 * 1024 else 16 * 1024 * 1024)
+                    .maxSizeBytes(if (lowRam) 24 * 1024 * 1024 else 56 * 1024 * 1024)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("image_cache"))
-                    .maxSizeBytes(32L * 1024L * 1024L)
+                    .maxSizeBytes(96L * 1024L * 1024L)
                     .build()
             }
             .components {
-                // Máximo 1280x720 (HD) en memoria: suficiente para fondos/tarjetas en TV sin saturar RAM/VRAM
-                add(MaxResolutionInterceptor(maxWidth = 1280, maxHeight = 720))
+                // Full HD (1920x1080) como máximo absoluto en toda la app
+                add(MaxResolutionInterceptor(maxWidth = 1920, maxHeight = 1080))
             }
             .crossfade(false)
             .allowHardware(false)
-            .allowRgb565(true) // Reduce el consumo de RAM de imágenes a la mitad (2 bytes por pixel)
-            .respectCacheHeaders(false) // Cacheo agresivo para evitar llamadas de red repetitivas
+            .allowRgb565(true)
+            .respectCacheHeaders(false)
             .build()
         imageLoaderInstance = loader
         return loader
     }
 
     /**
-     * Limita la decodificación de todas las imágenes de la app a un máximo de 1920x1080 (Full HD),
-     * evitando decodificar fotos 4K/8K crudas que consumen demasiada RAM y traban la interfaz.
+     * Garantiza que ninguna imagen decodificada supere Full HD (1920x1080),
+     * previniendo fallos de textura GPU (fotos en negro) y exceso de RAM.
      */
     private class MaxResolutionInterceptor(
         private val maxWidth: Int,
@@ -123,8 +167,6 @@ class TvLauncherApp : Application(), ImageLoaderFactory {
         super.onTrimMemory(level)
         when {
             level >= TRIM_MEMORY_MODERATE || level == TRIM_MEMORY_UI_HIDDEN -> {
-                // Liberar toda la memoria de imágenes cuando el launcher pasa a segundo plano
-                // (ej. el huésped está viendo TV en Zapping o una película en Netflix)
                 imageLoaderInstance?.memoryCache?.clear()
             }
             level >= TRIM_MEMORY_RUNNING_LOW -> {

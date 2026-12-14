@@ -16,8 +16,8 @@ android {
         applicationId = "cl.elboomlicanray.tvlauncher"
         minSdk = 26 // Android TV 8.0 Oreo (Soporte óptimo para hardware TV legado y moderno)
         targetSdk = 35
-        versionCode = 64
-        versionName = "1.0.64"
+        versionCode = 65
+        versionName = "1.0.65"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -134,6 +134,9 @@ dependencies {
 
     // Extractor nativo de streams YouTube para reproducción directa en ExoPlayer sin WebView
     implementation(libs.newpipe.extractor)
+
+    // Cliente ADB directo local para remapeo CH+/CH- sin root cuando Depuración ADB está habilitada
+    implementation(libs.dadb)
 
     // Generador de Códigos QR Estándar ISO/IEC (ZXing)
     implementation(libs.zxing.core)

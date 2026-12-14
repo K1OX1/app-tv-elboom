@@ -293,9 +293,79 @@ fun TvIcon(
                 drawLine(color, Offset(w * 0.58f, h * 0.22f), Offset(w * 0.78f, h * 0.22f), strokeWidth = strokeWidth * density, cap = StrokeCap.Round)
                 drawLine(color, Offset(w * 0.78f, h * 0.22f), Offset(w * 0.78f, h * 0.42f), strokeWidth = strokeWidth * density, cap = StrokeCap.Round)
             }
+            "hdmi", "input", "source" -> {
+                // Símbolo de entrada externa (pantalla con flecha entrando desde la izquierda)
+                val corner = CornerRadius(4f, 4f)
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(w * 0.28f, h * 0.18f),
+                    size = Size(w * 0.60f, h * 0.64f),
+                    cornerRadius = corner,
+                    style = stroke
+                )
+                drawLine(color, Offset(w * 0.08f, h * 0.50f), Offset(w * 0.62f, h * 0.50f), strokeWidth = strokeWidth * density, cap = StrokeCap.Round)
+                drawLine(color, Offset(w * 0.46f, h * 0.34f), Offset(w * 0.62f, h * 0.50f), strokeWidth = strokeWidth * density, cap = StrokeCap.Round)
+                drawLine(color, Offset(w * 0.46f, h * 0.66f), Offset(w * 0.62f, h * 0.50f), strokeWidth = strokeWidth * density, cap = StrokeCap.Round)
+            }
             else -> {
                 // Default box
                 drawCircle(color, radius = w * 0.35f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
+            }
+        }
+    }
+}
+
+/**
+ * Icono vectorial de pila/batería con nivel de carga proporcional.
+ */
+@Composable
+fun TvBatteryIcon(
+    percent: Int?,
+    modifier: Modifier = Modifier,
+    color: Color = Color.White,
+    size: Dp = 18.dp,
+    strokeWidth: Float = 2.0f
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = Stroke(width = strokeWidth * density, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        // Cuerpo de la batería (horizontal)
+        val bodyLeft = w * 0.10f
+        val bodyTop = h * 0.24f
+        val bodyWidth = w * 0.72f
+        val bodyHeight = h * 0.52f
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(bodyLeft, bodyTop),
+            size = Size(bodyWidth, bodyHeight),
+            cornerRadius = CornerRadius(3.5f, 3.5f),
+            style = stroke
+        )
+
+        // Terminal positivo (derecha)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(bodyLeft + bodyWidth + w * 0.04f, h * 0.38f),
+            size = Size(w * 0.09f, h * 0.24f),
+            cornerRadius = CornerRadius(2f, 2f)
+        )
+
+        // Relleno proporcional según porcentaje
+        if (percent != null) {
+            val pct = percent.coerceIn(0, 100) / 100f
+            val innerPad = strokeWidth * density * 1.35f
+            val maxFillW = (bodyWidth - innerPad * 2).coerceAtLeast(2f)
+            val fillW = (maxFillW * pct).coerceAtLeast(if (percent > 0) 3f else 0f)
+            val fillH = (bodyHeight - innerPad * 2).coerceAtLeast(2f)
+            if (fillW > 0f) {
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(bodyLeft + innerPad, bodyTop + innerPad),
+                    size = Size(fillW, fillH),
+                    cornerRadius = CornerRadius(1.5f, 1.5f)
+                )
             }
         }
     }

@@ -56,6 +56,9 @@ import cl.elboomlicanray.tvlauncher.presentation.components.TvIcon
 import cl.elboomlicanray.tvlauncher.presentation.components.qr.QrCodeView
 import cl.elboomlicanray.tvlauncher.presentation.home.ActivityDialog as Dialog
 import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
+import coil.compose.SubcomposeAsyncImage
+import coil.compose.SubcomposeAsyncImageContent
 import coil.request.ImageRequest
 import coil.size.Precision
 import kotlinx.coroutines.delay
@@ -100,17 +103,8 @@ fun MyStayDialog(
     val allImages = remember(dynamicCabin?.images) {
         dynamicCabin?.images?.filter { it.isNotBlank() } ?: emptyList()
     }
-    val isMarketingCollage = remember {
-        { url: String ->
-            url.contains("KvkXjb86") || url.contains("P5WRv5sQ") ||
-                url.contains("T3MsPWSR") || url.contains("mkPnP3B5") ||
-                url.contains("MHXGXLcS") || url.contains("GpcdHfNM") ||
-                url.endsWith("/1.jpg") || url.endsWith("/2.jpg")
-        }
-    }
     val galleryPhotos = remember(allImages) {
-        val clean = allImages.filter { !isMarketingCollage(it) }
-        if (clean.isNotEmpty()) clean else allImages
+        CabinMediaPrefetcher.filterGalleryPhotos(allImages)
     }
 
     var isPlayingVideo by remember { mutableStateOf(false) }
@@ -118,6 +112,18 @@ fun MyStayDialog(
 
     val videoTileFocus = remember { FocusRequester() }
     val entrance = remember { Animatable(0f) }
+
+    LaunchedEffect(galleryPhotos, dynamicCabin) {
+        val ytUrl = dynamicCabin?.videoUrl?.takeIf { it.isNotBlank() }
+            ?: dynamicCabin?.youtubeVideoId?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/watch?v=$it" }
+        CabinMediaPrefetcher.prefetchCabinToDisk(
+            context = context,
+            allImages = allImages,
+            youtubeUrl = ytUrl
+        )
+        // Calentar primeras 4 fotos Full HD en MemoryCache para apertura instantánea del visor
+        CabinMediaPrefetcher.warmMemoryWindow(context, galleryPhotos, centerIndex = 0, radius = 3)
+    }
 
     LaunchedEffect(Unit) {
         entrance.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
@@ -962,14 +968,15 @@ private fun UnifiedPhotoTile(
         label = "photo_tile_lift"
     )
     val shape = remember { RoundedCornerShape(12.dp) }
-    val req = remember(photoUrl) {
-        ImageRequest.Builder(context)
-            .data(photoUrl)
-            .size(280, 158)
-            .precision(Precision.INEXACT)
-            .bitmapConfig(Bitmap.Config.RGB_565)
-            .crossfade(false)
-            .build()
+    var retryCount by remember(photoUrl) { mutableIntStateOf(0) }
+    val req = remember(photoUrl, retryCount) {
+        if (retryCount == 0) {
+            CabinMediaPrefetcher.buildThumbRequest(context, photoUrl)
+        } else {
+            CabinMediaPrefetcher.buildThumbRequest(context, photoUrl).newBuilder()
+                .memoryCacheKey("${photoUrl}_thumb_retry_$retryCount")
+                .build()
+        }
     }
 
     Box(
@@ -992,12 +999,40 @@ private fun UnifiedPhotoTile(
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .focusable(interactionSource = interaction)
     ) {
-        AsyncImage(
+        SubcomposeAsyncImage(
             model = req,
             contentDescription = "Foto ${index + 1}",
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
-        )
+        ) {
+            val imgState = painter.state
+            when (imgState) {
+                is AsyncImagePainter.State.Error -> {
+                    LaunchedEffect(retryCount) {
+                        if (retryCount < 2) {
+                            delay(450L)
+                            retryCount++
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xFF0E1729)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        TvIcon(name = "gallery", size = 22.dp, color = Color(0xFF64748B))
+                    }
+                }
+                is AsyncImagePainter.State.Loading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xFF0B1322))
+                    )
+                }
+                else -> SubcomposeAsyncImageContent()
+            }
+        }
         if (isFocused) {
             Box(modifier = Modifier.fillMaxSize().background(Color(0x1400E5FF)))
         }
@@ -1036,15 +1071,25 @@ private fun FullscreenPhotoLightbox(
         } catch (_: Exception) {}
     }
 
+    // Calentar foto actual + vecinas en MemoryCache Full HD (1920x1080 máximo) para cero esperas al deslizar
+    LaunchedEffect(currentIndex, photos) {
+        CabinMediaPrefetcher.warmMemoryWindow(
+            context = context,
+            photos = photos,
+            centerIndex = currentIndex,
+            radius = 3
+        )
+    }
+
     val currentUrl = photos[currentIndex.coerceIn(0, photos.lastIndex)]
-    val fullReq = remember(currentUrl) {
-        ImageRequest.Builder(context)
-            .data(currentUrl)
-            .size(1280, 720)
-            .precision(Precision.INEXACT)
-            .bitmapConfig(Bitmap.Config.RGB_565)
-            .crossfade(160)
-            .build()
+    var retryCount by remember(currentUrl) { mutableIntStateOf(0) }
+    val fullReq = remember(currentUrl, retryCount) {
+        CabinMediaPrefetcher.buildFullHdRequest(
+            context = context,
+            photoUrl = currentUrl,
+            toMemory = true,
+            bypassCacheRetry = retryCount
+        )
     }
 
     Box(
@@ -1064,6 +1109,10 @@ private fun FullscreenPhotoLightbox(
                             currentIndex = if (currentIndex > 0) currentIndex - 1 else photos.lastIndex
                             true
                         }
+                        Key.DirectionCenter, Key.Enter -> {
+                            retryCount++
+                            true
+                        }
                         Key.Back, Key.Escape -> {
                             onClose()
                             true
@@ -1073,12 +1122,48 @@ private fun FullscreenPhotoLightbox(
                 } else false
             }
     ) {
-        AsyncImage(
+        SubcomposeAsyncImage(
             model = fullReq,
             contentDescription = "Foto ${currentIndex + 1} de $cabinName",
             contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize()
-        )
+        ) {
+            when (painter.state) {
+                is AsyncImagePainter.State.Loading -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Cargando foto Full HD...",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF94A3B8)
+                        )
+                    }
+                }
+                is AsyncImagePainter.State.Error -> {
+                    LaunchedEffect(retryCount) {
+                        if (retryCount < 2) {
+                            delay(500L)
+                            retryCount++
+                        }
+                    }
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Error de red al cargar foto · Pulsa OK para reintentar",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFFCD34D)
+                        )
+                    }
+                }
+                else -> SubcomposeAsyncImageContent()
+            }
+        }
 
         Row(
             modifier = Modifier

@@ -78,6 +78,7 @@ object KioskPermissionHelper {
      * solo presione el botón "Activar" en 1 clic.
      */
     fun openAccessibilitySettings(context: Context) {
+        cl.elboomlicanray.tvlauncher.service.KioskState.adminHomeBypassUntilMs = System.currentTimeMillis() + 120_000L
         try {
             // Intento 1: Ajustes de accesibilidad específicos de Leanback / Android TV
             val tvIntent = Intent("android.settings.ACCESSIBILITY_SETTINGS").apply {

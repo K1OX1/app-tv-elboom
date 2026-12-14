@@ -53,7 +53,9 @@ import cl.elboomlicanray.tvlauncher.presentation.modals.apps.StreamingAppsDialog
 import cl.elboomlicanray.tvlauncher.presentation.modals.info.*
 import cl.elboomlicanray.tvlauncher.presentation.modals.kiosk.ZappingKioskSetupDialog
 import cl.elboomlicanray.tvlauncher.presentation.modals.services.*
+import cl.elboomlicanray.tvlauncher.presentation.modals.setup.HdmiSourcesDialog
 import cl.elboomlicanray.tvlauncher.presentation.modals.setup.InitialSetupDialog
+import cl.elboomlicanray.tvlauncher.presentation.modals.setup.RemoteBatteryDialog
 import cl.elboomlicanray.tvlauncher.presentation.modals.stay.MyStayDialog
 import cl.elboomlicanray.tvlauncher.presentation.modals.stay.PaymentDialog
 import cl.elboomlicanray.tvlauncher.presentation.modals.weather.WeatherWeeklyForecastDialog
@@ -101,6 +103,15 @@ fun HomeScreen(
 
     // Estado de modales
     var activeModal by remember { mutableStateOf("none") }
+
+    val btPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.refreshHardwareIndicators()
+        if (granted) {
+            Toast.makeText(context, "Bluetooth autorizado para leer batería del control.", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     // Estado del sistema de auto-actualización OTA
     var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
@@ -164,6 +175,7 @@ fun HomeScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 coroutineScope.launch {
+                    viewModel.refreshHardwareIndicators()
                     viewModel.verifyConnectionAndRefresh()
                     performUpdateCheck()
                     // Reintento tras 5s por si el Wi-Fi del TV Box estaba reconectando al encender pantalla
@@ -267,6 +279,10 @@ fun HomeScreen(
                     weatherDescription = uiState.weather.conditionDescription,
                     connectionState = uiState.connectionStatus.state,
                     unitName = uiState.configuredUnit.name,
+                    connectedInputs = uiState.connectedInputs,
+                    remoteBattery = uiState.remoteBattery,
+                    onInputsClick = { activeModal = "inputs" },
+                    onBatteryClick = { activeModal = "battery" },
                     onWeatherClick = { activeModal = "weather" },
                     onLanguageClick = { activeModal = "language" },
                     onOwnerOverrideRequested = { viewModel.unpairAndStartPairing() },
@@ -438,6 +454,29 @@ fun HomeScreen(
                     onDismiss = { activeModal = "none" }
                 )
             }
+            "inputs" -> HdmiSourcesDialog(
+                connectedInputs = uiState.connectedInputs,
+                onSelectInput = { input ->
+                    activeModal = "none"
+                    if (!viewModel.switchToTvInput(input)) {
+                        Toast.makeText(context, "No se pudo cambiar a ${input.label}", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onRefresh = { viewModel.refreshHardwareIndicators() },
+                onDismiss = { activeModal = "none" }
+            )
+            "battery" -> RemoteBatteryDialog(
+                batteryStatus = uiState.remoteBattery,
+                onRequestBluetoothPermission = {
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        btPermissionLauncher.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
+                    } else {
+                        viewModel.refreshHardwareIndicators()
+                    }
+                },
+                onRefresh = { viewModel.refreshHardwareIndicators() },
+                onDismiss = { activeModal = "none" }
+            )
             "kiosk_setup" -> ZappingKioskSetupDialog(
                 onLaunchZapping = {
                     activeModal = "none"

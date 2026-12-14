@@ -25,10 +25,9 @@ fun isLowMemoryTv(context: Context): Boolean {
 
 /**
  * Crea un ExoPlayer optimizado para Android TV / TV Boxes (1-2 GB RAM):
- * - En `preview = true` (Live TV miniatura en Home): límite estricto 480p 30fps / 3 MB.
- * - En `preview = false` (Video Tour Full HD): `prioritizeTimeOverSizeThresholds = true`
- *   y `bufferForPlaybackMs = 600ms` para arranque instantáneo sin inanición de audio/video
- *   en `MergingMediaSource` (causa común de congelamiento en los primeros segundos).
+ * - En `preview = true`: límite 480p 30fps / 3 MB.
+ * - En `preview = false`: audio bloqueado en Español / Original (`es`, `es-419`, `spa`) y
+ *   subtítulos (`C.TRACK_TYPE_TEXT`) completamente desactivados para evitar traducciones automáticas.
  */
 @OptIn(UnstableApi::class)
 fun createTvPlayer(context: Context, preview: Boolean = false): ExoPlayer {
@@ -39,7 +38,13 @@ fun createTvPlayer(context: Context, preview: Boolean = false): ExoPlayer {
             .setMaxVideoSize(if (preview) 854 else 1920, if (preview) 480 else 1080)
             .setMaxVideoFrameRate(if (preview || lowMemory) 30 else 60)
             .setMaxVideoBitrate(if (preview) 1_000_000 else if (lowMemory) 5_000_000 else 8_000_000)
-            .setPreferredAudioLanguage("spa")
+            .setPreferredAudioLanguages("es", "es-419", "es-ES", "es-CL", "spa", "und")
+            .setPreferredAudioRoleFlags(C.ROLE_FLAG_MAIN)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .setSelectUndeterminedTextLanguage(false)
+            .setIgnoredTextSelectionFlags(
+                C.SELECTION_FLAG_DEFAULT or C.SELECTION_FLAG_AUTOSELECT or C.SELECTION_FLAG_FORCED
+            )
             .build()
     }
 
@@ -52,13 +57,11 @@ fun createTvPlayer(context: Context, preview: Boolean = false): ExoPlayer {
             .build()
     } else {
         DefaultLoadControl.Builder()
-            // Arranque ultra-rápido (600ms) y tope por tiempo (10s baja RAM / 16s normal)
-            // para evitar que el video llene el byte-cap y congele el audio al inicio de MergingMediaSource
             .setBufferDurationsMs(
-                /* minBufferMs = */ 2_500,
-                /* maxBufferMs = */ if (lowMemory) 10_000 else 16_000,
-                /* bufferForPlaybackMs = */ 600,
-                /* bufferForPlaybackAfterRebufferMs = */ 1_200
+                /* minBufferMs = */ 3_000,
+                /* maxBufferMs = */ if (lowMemory) 12_000 else 20_000,
+                /* bufferForPlaybackMs = */ 500,
+                /* bufferForPlaybackAfterRebufferMs = */ 1_000
             )
             .setTargetBufferBytes(C.LENGTH_UNSET)
             .setPrioritizeTimeOverSizeThresholds(true)

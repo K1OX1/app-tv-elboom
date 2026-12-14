@@ -1,7 +1,9 @@
 package cl.elboomlicanray.tvlauncher.presentation.home
 
 import androidx.compose.runtime.Immutable
+import cl.elboomlicanray.tvlauncher.data.helper.ConnectedTvInput
 import cl.elboomlicanray.tvlauncher.data.helper.NetworkStatus
+import cl.elboomlicanray.tvlauncher.data.helper.RemoteBatteryStatus
 import cl.elboomlicanray.tvlauncher.domain.model.AccommodationUnit
 import cl.elboomlicanray.tvlauncher.domain.model.AppItem
 import cl.elboomlicanray.tvlauncher.domain.model.ConnectionStatusInfo
@@ -46,6 +48,10 @@ data class HomeUiState(
     val allCabins: List<DynamicCabinDetails> = emptyList(),
     val touristAttractions: List<DynamicTouristAttraction> = emptyList(),
     val propertyInfo: DynamicPropertyInfo = DynamicPropertyInfo(),
+
+    // Fuentes HDMI conectadas & Batería del control remoto
+    val connectedInputs: List<ConnectedTvInput> = emptyList(),
+    val remoteBattery: RemoteBatteryStatus = RemoteBatteryStatus(),
 
     // Desbloqueo Streaming USA (Smart DNS)
     val isSmartDnsEnabled: Boolean = false,
