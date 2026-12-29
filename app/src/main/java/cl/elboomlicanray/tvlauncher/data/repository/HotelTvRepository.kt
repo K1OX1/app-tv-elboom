@@ -109,7 +109,13 @@ class HotelTvRepository @Inject constructor(
     }
 
     fun loadCachedStaySnapshot(): GuestStayInfo? {
-        val unit = preferencesHelper.getConfiguredUnit()
+        if (preferencesHelper.isStandaloneModeEnabled() ||
+            !preferencesHelper.isUnitConfigured() ||
+            !persistentCookieJar.hasValidSessionCookie()
+        ) {
+            return null
+        }
+        val unit = preferencesHelper.getConfiguredUnitOrNull() ?: return null
         val raw = preferencesHelper.loadEncryptedStaySnapshot(unit.id, securityManager) ?: return null
         return runCatching {
             val json = JSONObject(raw)
@@ -180,11 +186,15 @@ class HotelTvRepository @Inject constructor(
     }
 
     suspend fun fetchHotelStayData(): Result<GuestStayInfo> = withContext(Dispatchers.IO) {
-        if (!preferencesHelper.isUnitConfigured() || !persistentCookieJar.hasValidSessionCookie()) {
+        if (preferencesHelper.isStandaloneModeEnabled() ||
+            !preferencesHelper.isUnitConfigured() ||
+            !persistentCookieJar.hasValidSessionCookie()
+        ) {
             return@withContext Result.failure(AuthTokenException("Televisor no emparejado. Se requiere vincular el dispositivo."))
         }
 
-        val unit = preferencesHelper.getConfiguredUnit()
+        val unit = preferencesHelper.getConfiguredUnitOrNull()
+            ?: return@withContext Result.failure(AuthTokenException("No hay cabaña asignada a este televisor."))
         val endpoint = "${preferencesHelper.getApiBaseUrl()}?unit=${unit.id}"
         val deviceId = runCatching { securityManager.getDeviceId() }.getOrNull().orEmpty()
 
@@ -260,7 +270,14 @@ class HotelTvRepository @Inject constructor(
     }
 
     suspend fun markCleaningReady(unitId: Int, taskToken: String): Result<Boolean> = withContext(Dispatchers.IO) {
-        if (taskToken.isBlank() || preferencesHelper.getConfiguredUnit().id != unitId) {
+        if (preferencesHelper.isStandaloneModeEnabled() ||
+            !preferencesHelper.isUnitConfigured() ||
+            !persistentCookieJar.hasValidSessionCookie()
+        ) {
+            return@withContext Result.success(false)
+        }
+        val activeUnit = preferencesHelper.getConfiguredUnitOrNull()
+        if (taskToken.isBlank() || activeUnit == null || activeUnit.id != unitId) {
             return@withContext Result.success(false)
         }
         val endpoint = preferencesHelper.getApiBaseUrl().trimEnd('/') + "/cleaning/ready"
@@ -608,29 +625,27 @@ class HotelTvRepository @Inject constructor(
         )
     }
 
-    suspend fun fetchLicanRayWeather(): Result<WeatherInfo> = withContext(Dispatchers.IO) {
-        var connection: HttpURLConnection? = null
-        try {
-            val url = URL(OPEN_METEO_URL)
-            connection = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 4000
-                readTimeout = 4000
-                requestMethod = "GET"
-                useCaches = false
-            }
-
-            if (connection.responseCode == 200) {
-                val responseText = connection.inputStream.bufferedReader().use { it.readText() }
-                val parsed = parseOpenMeteoWeather(responseText)
-                if (parsed != null) {
-                    preferencesHelper.setCachedWeatherJson(responseText)
-                    return@withContext Result.success(parsed)
+    suspend fun fetchLicanRayWeather(allowNetwork: Boolean = true): Result<WeatherInfo> = withContext(Dispatchers.IO) {
+        if (allowNetwork) {
+            try {
+                val request = Request.Builder()
+                    .url(OPEN_METEO_URL)
+                    .get()
+                    .header("Accept", "application/json")
+                    .build()
+                okHttpClient.newCall(request).execute().use { response ->
+                    if (response.code == 200) {
+                        val responseText = response.body?.string().orEmpty()
+                        val parsed = parseOpenMeteoWeather(responseText)
+                        if (parsed != null) {
+                            preferencesHelper.setCachedWeatherJson(responseText)
+                            return@withContext Result.success(parsed)
+                        }
+                    }
                 }
+            } catch (e: Exception) {
+                Log.w(TAG, "Error consultando clima en vivo, usando caché local: ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Error consultando clima en vivo, usando caché local: ${e.message}")
-        } finally {
-            connection?.disconnect()
         }
 
         loadCachedWeather()?.let { return@withContext Result.success(it) }
@@ -950,44 +965,41 @@ class HotelTvRepository @Inject constructor(
     // =============================================================================================
     // CMS DINÁMICO 1: CABAÑAS (FOTOS HD, VIDEO TOUR Y CAMAS)
     // =============================================================================================
-    suspend fun fetchDynamicAccommodations(): Result<List<DynamicCabinDetails>> = withContext(Dispatchers.IO) {
-        var connection: HttpURLConnection? = null
+    suspend fun fetchDynamicAccommodations(allowNetwork: Boolean = true): Result<List<DynamicCabinDetails>> = withContext(Dispatchers.IO) {
         val cachedData = preferencesHelper.getCachedAccommodationsJson()?.let { runCatching { parseAccommodationsJson(it) }.getOrNull() }?.takeIf { it.isNotEmpty() }
         val cachedEtag = preferencesHelper.getHttpHeader("etag_accommodations")
         val cachedLastMod = preferencesHelper.getHttpHeader("lastmod_accommodations")
 
-        try {
-            val url = URL(ACCOMMODATIONS_URL)
-            connection = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000
-                readTimeout = 5000
-                requestMethod = "GET"
-                setRequestProperty("Accept", "application/json")
-                if (cachedData != null && !cachedEtag.isNullOrBlank()) setRequestProperty("If-None-Match", cachedEtag)
-                if (cachedData != null && !cachedLastMod.isNullOrBlank()) setRequestProperty("If-Modified-Since", cachedLastMod)
-                useCaches = false
-            }
+        if (allowNetwork) {
+            try {
+                val reqBuilder = Request.Builder()
+                    .url(ACCOMMODATIONS_URL)
+                    .get()
+                    .header("Accept", "application/json")
+                if (cachedData != null && !cachedEtag.isNullOrBlank()) reqBuilder.header("If-None-Match", cachedEtag)
+                if (cachedData != null && !cachedLastMod.isNullOrBlank()) reqBuilder.header("If-Modified-Since", cachedLastMod)
 
-            val responseCode = connection.responseCode
-            if (responseCode == HttpURLConnection.HTTP_NOT_MODIFIED) {
-                Log.d(TAG, "Accommodations HTTP 304 (Not Modified): Reutilizando caché de disco sin transferencia de red.")
-                cachedData?.let { return@withContext Result.success(it) }
-            } else if (responseCode == 200) {
-                val etag = connection.getHeaderField("ETag")
-                val lastMod = connection.getHeaderField("Last-Modified")
-                val responseText = connection.inputStream.bufferedReader().use { it.readText() }
-                val cabins = parseAccommodationsJson(responseText)
-                if (cabins.isNotEmpty()) {
-                    val cacheWritten = preferencesHelper.setCachedAccommodationsJson(responseText)
-                    preferencesHelper.setHttpHeader("etag_accommodations", if (cacheWritten) etag else null)
-                    preferencesHelper.setHttpHeader("lastmod_accommodations", if (cacheWritten) lastMod else null)
-                    return@withContext Result.success(cabins)
+                okHttpClient.newCall(reqBuilder.build()).execute().use { response ->
+                    val responseCode = response.code
+                    if (responseCode == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                        Log.d(TAG, "Accommodations HTTP 304 (Not Modified): Reutilizando caché de disco sin transferencia de red.")
+                        cachedData?.let { return@withContext Result.success(it) }
+                    } else if (responseCode == 200) {
+                        val etag = response.header("ETag")
+                        val lastMod = response.header("Last-Modified")
+                        val responseText = response.body?.string().orEmpty()
+                        val cabins = parseAccommodationsJson(responseText)
+                        if (cabins.isNotEmpty()) {
+                            val cacheWritten = preferencesHelper.setCachedAccommodationsJson(responseText)
+                            preferencesHelper.setHttpHeader("etag_accommodations", if (cacheWritten) etag else null)
+                            preferencesHelper.setHttpHeader("lastmod_accommodations", if (cacheWritten) lastMod else null)
+                            return@withContext Result.success(cabins)
+                        }
+                    }
                 }
+            } catch (e: Exception) {
+                Log.w(TAG, "Fallo al consultar accommodations en vivo, revisando cache: ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Fallo al consultar accommodations en vivo, revisando cache: ${e.message}")
-        } finally {
-            connection?.disconnect()
         }
 
         // Fallback a Cache Offline
@@ -1088,44 +1100,41 @@ class HotelTvRepository @Inject constructor(
     // =============================================================================================
     // CMS DINÁMICO 2: GUÍA TURÍSTICA & ATRACTIVOS (TERMAS, PARQUES, PLAYAS)
     // =============================================================================================
-    suspend fun fetchDynamicTouristGuide(): Result<List<DynamicTouristAttraction>> = withContext(Dispatchers.IO) {
-        var connection: HttpURLConnection? = null
+    suspend fun fetchDynamicTouristGuide(allowNetwork: Boolean = true): Result<List<DynamicTouristAttraction>> = withContext(Dispatchers.IO) {
         val cachedData = preferencesHelper.getCachedTouristGuideJson()?.let { runCatching { parseTouristGuideJson(it) }.getOrNull() }?.takeIf { it.isNotEmpty() }
         val cachedEtag = preferencesHelper.getHttpHeader("etag_tourist_guide")
         val cachedLastMod = preferencesHelper.getHttpHeader("lastmod_tourist_guide")
 
-        try {
-            val url = URL(TOURIST_GUIDE_URL)
-            connection = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000
-                readTimeout = 5000
-                requestMethod = "GET"
-                setRequestProperty("Accept", "application/json")
-                if (cachedData != null && !cachedEtag.isNullOrBlank()) setRequestProperty("If-None-Match", cachedEtag)
-                if (cachedData != null && !cachedLastMod.isNullOrBlank()) setRequestProperty("If-Modified-Since", cachedLastMod)
-                useCaches = false
-            }
+        if (allowNetwork) {
+            try {
+                val reqBuilder = Request.Builder()
+                    .url(TOURIST_GUIDE_URL)
+                    .get()
+                    .header("Accept", "application/json")
+                if (cachedData != null && !cachedEtag.isNullOrBlank()) reqBuilder.header("If-None-Match", cachedEtag)
+                if (cachedData != null && !cachedLastMod.isNullOrBlank()) reqBuilder.header("If-Modified-Since", cachedLastMod)
 
-            val responseCode = connection.responseCode
-            if (responseCode == HttpURLConnection.HTTP_NOT_MODIFIED) {
-                Log.d(TAG, "TouristGuide HTTP 304 (Not Modified): Reutilizando atractivos desde caché de disco.")
-                cachedData?.let { return@withContext Result.success(it) }
-            } else if (responseCode == 200) {
-                val etag = connection.getHeaderField("ETag")
-                val lastMod = connection.getHeaderField("Last-Modified")
-                val responseText = connection.inputStream.bufferedReader().use { it.readText() }
-                val items = parseTouristGuideJson(responseText)
-                if (items.isNotEmpty()) {
-                    val cacheWritten = preferencesHelper.setCachedTouristGuideJson(responseText)
-                    preferencesHelper.setHttpHeader("etag_tourist_guide", if (cacheWritten) etag else null)
-                    preferencesHelper.setHttpHeader("lastmod_tourist_guide", if (cacheWritten) lastMod else null)
-                    return@withContext Result.success(items)
+                okHttpClient.newCall(reqBuilder.build()).execute().use { response ->
+                    val responseCode = response.code
+                    if (responseCode == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                        Log.d(TAG, "TouristGuide HTTP 304 (Not Modified): Reutilizando atractivos desde caché de disco.")
+                        cachedData?.let { return@withContext Result.success(it) }
+                    } else if (responseCode == 200) {
+                        val etag = response.header("ETag")
+                        val lastMod = response.header("Last-Modified")
+                        val responseText = response.body?.string().orEmpty()
+                        val items = parseTouristGuideJson(responseText)
+                        if (items.isNotEmpty()) {
+                            val cacheWritten = preferencesHelper.setCachedTouristGuideJson(responseText)
+                            preferencesHelper.setHttpHeader("etag_tourist_guide", if (cacheWritten) etag else null)
+                            preferencesHelper.setHttpHeader("lastmod_tourist_guide", if (cacheWritten) lastMod else null)
+                            return@withContext Result.success(items)
+                        }
+                    }
                 }
+            } catch (e: Exception) {
+                Log.w(TAG, "Fallo al consultar tourist guide en vivo, revisando cache: ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Fallo al consultar tourist guide en vivo, revisando cache: ${e.message}")
-        } finally {
-            connection?.disconnect()
         }
 
         cachedData?.let { return@withContext Result.success(it) }
@@ -1239,43 +1248,40 @@ class HotelTvRepository @Inject constructor(
     // =============================================================================================
     // CMS DINÁMICO 3: NORMAS, REGLAS, HORARIOS Y RECREACIÓN (PROPERTY)
     // =============================================================================================
-    suspend fun fetchDynamicProperty(): Result<DynamicPropertyInfo> = withContext(Dispatchers.IO) {
-        var connection: HttpURLConnection? = null
+    suspend fun fetchDynamicProperty(allowNetwork: Boolean = true): Result<DynamicPropertyInfo> = withContext(Dispatchers.IO) {
         val cachedData = preferencesHelper.getCachedPropertyJson()?.let { runCatching { parsePropertyJson(it) }.getOrNull() }
         val cachedEtag = preferencesHelper.getHttpHeader("etag_property")
         val cachedLastMod = preferencesHelper.getHttpHeader("lastmod_property")
 
-        try {
-            val url = URL(PROPERTY_URL)
-            connection = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000
-                readTimeout = 5000
-                requestMethod = "GET"
-                setRequestProperty("Accept", "application/json")
-                if (cachedData != null && !cachedEtag.isNullOrBlank()) setRequestProperty("If-None-Match", cachedEtag)
-                if (cachedData != null && !cachedLastMod.isNullOrBlank()) setRequestProperty("If-Modified-Since", cachedLastMod)
-                useCaches = false
-            }
+        if (allowNetwork) {
+            try {
+                val reqBuilder = Request.Builder()
+                    .url(PROPERTY_URL)
+                    .get()
+                    .header("Accept", "application/json")
+                if (cachedData != null && !cachedEtag.isNullOrBlank()) reqBuilder.header("If-None-Match", cachedEtag)
+                if (cachedData != null && !cachedLastMod.isNullOrBlank()) reqBuilder.header("If-Modified-Since", cachedLastMod)
 
-            val responseCode = connection.responseCode
-            if (responseCode == HttpURLConnection.HTTP_NOT_MODIFIED) {
-                Log.d(TAG, "Property HTTP 304 (Not Modified): Reutilizando normas y horarios desde caché de disco.")
-                cachedData?.let { return@withContext Result.success(it) }
-            } else if (responseCode == 200) {
-                val etag = connection.getHeaderField("ETag")
-                val lastMod = connection.getHeaderField("Last-Modified")
-                val responseText = connection.inputStream.bufferedReader().use { it.readText() }
-                require(JSONObject(responseText).optJSONObject("property") != null) { "Respuesta property inválida" }
-                val property = parsePropertyJson(responseText)
-                val cacheWritten = preferencesHelper.setCachedPropertyJson(responseText)
-                preferencesHelper.setHttpHeader("etag_property", if (cacheWritten) etag else null)
-                preferencesHelper.setHttpHeader("lastmod_property", if (cacheWritten) lastMod else null)
-                return@withContext Result.success(property)
+                okHttpClient.newCall(reqBuilder.build()).execute().use { response ->
+                    val responseCode = response.code
+                    if (responseCode == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                        Log.d(TAG, "Property HTTP 304 (Not Modified): Reutilizando normas y horarios desde caché de disco.")
+                        cachedData?.let { return@withContext Result.success(it) }
+                    } else if (responseCode == 200) {
+                        val etag = response.header("ETag")
+                        val lastMod = response.header("Last-Modified")
+                        val responseText = response.body?.string().orEmpty()
+                        require(JSONObject(responseText).optJSONObject("property") != null) { "Respuesta property inválida" }
+                        val property = parsePropertyJson(responseText)
+                        val cacheWritten = preferencesHelper.setCachedPropertyJson(responseText)
+                        preferencesHelper.setHttpHeader("etag_property", if (cacheWritten) etag else null)
+                        preferencesHelper.setHttpHeader("lastmod_property", if (cacheWritten) lastMod else null)
+                        return@withContext Result.success(property)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Fallo al consultar property en vivo, revisando cache: ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Fallo al consultar property en vivo, revisando cache: ${e.message}")
-        } finally {
-            connection?.disconnect()
         }
 
         cachedData?.let { return@withContext Result.success(it) }
@@ -1389,7 +1395,14 @@ class HotelTvRepository @Inject constructor(
         drivingTime: String,
         googleMapsUrl: String
     ): Result<String> = withContext(Dispatchers.IO) {
-        val unit = preferencesHelper.getConfiguredUnit()
+        if (preferencesHelper.isStandaloneModeEnabled() ||
+            !preferencesHelper.isUnitConfigured() ||
+            !persistentCookieJar.hasValidSessionCookie()
+        ) {
+            return@withContext Result.failure(Exception("Vincula el televisor con QR para enviar información al WhatsApp del huésped."))
+        }
+        val unit = preferencesHelper.getConfiguredUnitOrNull()
+            ?: return@withContext Result.failure(Exception("No hay cabaña vinculada a este televisor."))
         val baseUrl = preferencesHelper.getApiBaseUrl()
         val endpoint = if (baseUrl.endsWith("/hotel-tv")) {
             baseUrl.replace("/hotel-tv", "/hotel-tv/send-attraction")

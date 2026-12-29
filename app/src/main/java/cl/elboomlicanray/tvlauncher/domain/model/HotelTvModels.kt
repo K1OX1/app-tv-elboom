@@ -85,6 +85,27 @@ val OFFICIAL_ACCOMMODATION_UNITS = listOf(
     )
 )
 
+val UNLINKED_BRAND_UNIT = AccommodationUnit(
+    id = 0,
+    nobedsId = "",
+    name = "Alojamientos El Boom",
+    capacity = 0,
+    type = "Televisor sin vincular",
+    area = 0,
+    bathrooms = 0,
+    bedsDescription = "",
+    view = "Licán Ray · Lago Calafquén",
+    parkingNumber = "",
+    amenities = emptyList(),
+    hasTinaja = false
+)
+
+enum class TvSessionMode {
+    UNPAIRED,
+    STANDALONE_PUBLIC,
+    PAIRED
+}
+
 enum class TvConnectionState {
     CONNECTED,      // 🟢 200 OK, Token Válido
     AUTH_ERROR,     // 🔴 401 Unauthorized, Token Inválido o Modificado en admin
@@ -95,10 +116,10 @@ enum class TvConnectionState {
 @Immutable
 data class ConnectionStatusInfo(
     val state: TvConnectionState = TvConnectionState.UNCONFIGURED,
-    val unitId: Int = 1,
-    val unitName: String = "Cabaña N°1",
-    val message: String = "Sin configurar",
-    val detail: String = "Ingresa el PIN de acceso para conectar con elboom.cl",
+    val unitId: Int = 0,
+    val unitName: String = "Alojamientos El Boom",
+    val message: String = "Sin vincular",
+    val detail: String = "Escanea el código QR para vincular este televisor a su cabaña",
     val httpCode: Int = 0,
     val lastVerifiedTimestamp: Long = 0L
 )
@@ -143,7 +164,7 @@ data class NextGuestInfo(
 data class GuestStayInfo(
     val isOccupied: Boolean = false,
     val screenState: ScreenStayState = ScreenStayState.STANDBY,
-    val title: String = "Bienvenido a Cabaña N°1",
+    val title: String = "Alojamientos El Boom",
     val subtitle: String = "Alojamientos El Boom · Lican Ray",
     val orderId: String = "",
     val guestFullName: String = "",

@@ -18,6 +18,9 @@ object MainActivityEvents {
     private val _releaseDecodersEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val releaseDecodersEvents = _releaseDecodersEvents.asSharedFlow()
 
+    private val _homeResetEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
+    val homeResetEvents = _homeResetEvents.asSharedFlow()
+
     @Volatile
     var isScreensaverShowing: Boolean = false
 
@@ -27,6 +30,12 @@ object MainActivityEvents {
 
     fun triggerReleaseDecoders() {
         _releaseDecodersEvents.tryEmit(Unit)
+    }
+
+    fun triggerReturnToHome() {
+        isScreensaverShowing = false
+        _homeResetEvents.tryEmit(Unit)
+        _userInteractionEvents.tryEmit(Unit)
     }
 
     fun notifyUserInteraction() {

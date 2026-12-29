@@ -38,6 +38,33 @@ class HotelPreferencesHelper @Inject constructor(
         private const val KEY_ZAPPING_REMAP_ENABLED = "kiosk_zapping_remap_enabled"
         private const val KEY_SAVED_STOCK_LAUNCHER_PKG = "kiosk_saved_stock_launcher_pkg"
         private const val KEY_LAUNCH_ON_BOOT_ENABLED = "kiosk_launch_on_boot_enabled"
+        private const val KEY_ZAPPING_CHANNEL_STRATEGY = "kiosk_zapping_channel_strategy"
+
+        fun resolveTvSessionMode(
+            isUnitConfigured: Boolean,
+            hasValidCookie: Boolean,
+            isStandaloneMode: Boolean
+        ): cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode {
+            return when {
+                isStandaloneMode -> cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode.STANDALONE_PUBLIC
+                isUnitConfigured && hasValidCookie -> cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode.PAIRED
+                else -> cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode.UNPAIRED
+            }
+        }
+
+        fun getZappingStrategyStatic(context: Context): String {
+            return context.getSharedPreferences("elboom_hotel_tv_prefs", Context.MODE_PRIVATE)
+                .getString(KEY_ZAPPING_CHANNEL_STRATEGY, "HARDWARE_CHANNEL")
+                ?: "HARDWARE_CHANNEL"
+        }
+
+        fun setZappingStrategyStatic(context: Context, strategyName: String) {
+            context.getSharedPreferences("elboom_hotel_tv_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_ZAPPING_CHANNEL_STRATEGY, strategyName)
+                .apply()
+            cl.elboomlicanray.tvlauncher.service.KioskState.zappingStrategy = strategyName
+        }
 
         fun isHomeGuardEnabledStatic(context: Context): Boolean {
             return context.getSharedPreferences("elboom_hotel_tv_prefs", Context.MODE_PRIVATE)
@@ -157,7 +184,17 @@ class HotelPreferencesHelper @Inject constructor(
     }
 
     fun isUnitConfigured(): Boolean {
-        return prefs.contains(KEY_UNIT_ID) && prefs.getInt(KEY_UNIT_ID, 0) > 0
+        return !isStandaloneModeEnabled() && prefs.contains(KEY_UNIT_ID) && prefs.getInt(KEY_UNIT_ID, 0) > 0
+    }
+
+    /**
+     * Devuelve la unidad vinculada únicamente si existe sesión configurada (nunca devuelve Cabaña 1 en modo sin vincular).
+     */
+    fun getConfiguredUnitOrNull(): AccommodationUnit? {
+        if (isStandaloneModeEnabled() || !prefs.contains(KEY_UNIT_ID)) return null
+        val id = prefs.getInt(KEY_UNIT_ID, 0)
+        if (id <= 0) return null
+        return OFFICIAL_ACCOMMODATION_UNITS.firstOrNull { it.id == id }
     }
 
     /**
@@ -208,10 +245,17 @@ class HotelPreferencesHelper @Inject constructor(
      * Limpia la configuración de cabaña y token para forzar re-configuración.
      */
     fun clearCabinConfiguration() {
-        prefs.edit()
+        val editor = prefs.edit()
             .remove(KEY_UNIT_ID)
             .remove(KEY_UNIT_TOKEN)
-            .commit()
+            .remove(KEY_ENCRYPTED_STAY_SNAPSHOT)
+            .remove(KEY_ENCRYPTED_STAY_UNIT)
+        for (key in prefs.all.keys) {
+            if (key.startsWith("unit_force_clean_") || key.startsWith("guest_checked_in_")) {
+                editor.remove(key)
+            }
+        }
+        editor.commit()
     }
 
     // =========================================================================

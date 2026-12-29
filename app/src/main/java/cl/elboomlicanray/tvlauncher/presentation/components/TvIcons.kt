@@ -293,6 +293,54 @@ fun TvIcon(
                 drawLine(color, Offset(w * 0.58f, h * 0.22f), Offset(w * 0.78f, h * 0.22f), strokeWidth = strokeWidth * density, cap = StrokeCap.Round)
                 drawLine(color, Offset(w * 0.78f, h * 0.22f), Offset(w * 0.78f, h * 0.42f), strokeWidth = strokeWidth * density, cap = StrokeCap.Round)
             }
+            "ethernet", "cable", "lan" -> {
+                // Conector RJ45 / Cable de red Ethernet limpio para Android TV
+                val corner = CornerRadius(3f, 3f)
+                // Caja superior del conector
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(w * 0.22f, h * 0.14f),
+                    size = Size(w * 0.56f, h * 0.42f),
+                    cornerRadius = corner,
+                    style = stroke
+                )
+                // Pines internos
+                drawLine(color, Offset(w * 0.36f, h * 0.16f), Offset(w * 0.36f, h * 0.34f), strokeWidth = strokeWidth * density * 0.9f, cap = StrokeCap.Round)
+                drawLine(color, Offset(w * 0.50f, h * 0.16f), Offset(w * 0.50f, h * 0.34f), strokeWidth = strokeWidth * density * 0.9f, cap = StrokeCap.Round)
+                drawLine(color, Offset(w * 0.64f, h * 0.16f), Offset(w * 0.64f, h * 0.34f), strokeWidth = strokeWidth * density * 0.9f, cap = StrokeCap.Round)
+                // Cable vertical hacia abajo y base LAN
+                drawLine(color, Offset(w * 0.50f, h * 0.56f), Offset(w * 0.50f, h * 0.84f), strokeWidth = strokeWidth * density, cap = StrokeCap.Round)
+                drawLine(color, Offset(w * 0.22f, h * 0.84f), Offset(w * 0.78f, h * 0.84f), strokeWidth = strokeWidth * density, cap = StrokeCap.Round)
+            }
+            "wifi_off", "offline" -> {
+                // Wi-Fi tachado para estado sin internet / desconectado
+                drawCircle(color, radius = 2.2f * density, center = Offset(w * 0.5f, h * 0.80f))
+                drawArc(
+                    color = color.copy(alpha = 0.75f),
+                    startAngle = 215f,
+                    sweepAngle = 110f,
+                    useCenter = false,
+                    topLeft = Offset(w * 0.32f, h * 0.55f),
+                    size = Size(w * 0.36f, h * 0.36f),
+                    style = stroke
+                )
+                drawArc(
+                    color = color.copy(alpha = 0.65f),
+                    startAngle = 215f,
+                    sweepAngle = 110f,
+                    useCenter = false,
+                    topLeft = Offset(w * 0.16f, h * 0.35f),
+                    size = Size(w * 0.68f, h * 0.68f),
+                    style = stroke
+                )
+                drawLine(
+                    color = color,
+                    start = Offset(w * 0.18f, h * 0.18f),
+                    end = Offset(w * 0.82f, h * 0.82f),
+                    strokeWidth = strokeWidth * density * 1.05f,
+                    cap = StrokeCap.Round
+                )
+            }
             "hdmi", "input", "source" -> {
                 // Símbolo de entrada externa (pantalla con flecha entrando desde la izquierda)
                 val corner = CornerRadius(4f, 4f)

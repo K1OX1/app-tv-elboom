@@ -65,14 +65,19 @@ fun AmbientScreensaver(
         } catch (_: Exception) {}
     }
 
-    // Vistas emblemáticas de Lican Ray y Lago Calafquén
-    val scenicWallpapers = remember {
-        listOf(
-            "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1920&q=80", // Lago y playa
-            "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1920&q=80", // Volcán y cordillera
-            "https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=1920&q=80", // Bosque nativo sureño
-            "https://images.unsplash.com/photo-1519681393784-d120267933ba?auto=format&fit=crop&w=1920&q=80"  // Cielo nocturno estrellado
-        )
+    // Vistas emblemáticas de Lican Ray y Lago Calafquén (o fondos locales inmediatos si está offline)
+    val isOnline = remember { cl.elboomlicanray.tvlauncher.data.helper.NetworkMonitor.readCurrentStatus(context).isConnected }
+    val scenicWallpapers = remember(isOnline) {
+        if (!isOnline) {
+            listOf<Any>(R.drawable.bg_cabana, R.drawable.bg_stay_cinematic)
+        } else {
+            listOf<Any>(
+                "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1920&q=80",
+                "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1920&q=80",
+                "https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=1920&q=80",
+                "https://images.unsplash.com/photo-1519681393784-d120267933ba?auto=format&fit=crop&w=1920&q=80"
+            )
+        }
     }
 
     var currentIndex by remember { mutableIntStateOf(0) }
@@ -101,11 +106,17 @@ fun AmbientScreensaver(
             animationSpec = tween(durationMillis = if (lowMemory) 0 else 800),
             label = "screensaver_crossfade"
         ) { index ->
+            val rawItem = scenicWallpapers[index % scenicWallpapers.size]
+            val modelData: Any = if (rawItem is String) {
+                rawItem.replace("w=1920", if (lowMemory) "w=1280" else "w=1920")
+            } else rawItem
             AsyncImage(
                 model = coil.request.ImageRequest.Builder(context)
-                    .data(scenicWallpapers[index].replace("w=1920", if (lowMemory) "w=1280" else "w=1920"))
+                    .data(modelData)
                     .size(if (lowMemory) 1280 else 1920, if (lowMemory) 720 else 1080)
                     .build(),
+                fallback = painterResource(id = R.drawable.bg_cabana),
+                error = painterResource(id = R.drawable.bg_cabana),
                 contentDescription = "Lican Ray Paisaje",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

@@ -29,6 +29,9 @@ class BootCompletedReceiver : BroadcastReceiver() {
         val appContext = context.applicationContext
         val homeGuard = HotelPreferencesHelper.isHomeGuardEnabledStatic(appContext)
         val zappingRemap = HotelPreferencesHelper.isZappingRemapEnabledStatic(appContext)
+        KioskState.isHomeGuardEnabled = homeGuard
+        KioskState.isZappingRemapEnabled = zappingRemap
+        KioskState.zappingStrategy = HotelPreferencesHelper.getZappingStrategyStatic(appContext)
 
         if (homeGuard || zappingRemap) {
             try {

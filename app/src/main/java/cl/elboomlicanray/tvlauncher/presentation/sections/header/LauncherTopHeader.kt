@@ -26,6 +26,8 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import cl.elboomlicanray.tvlauncher.R
 import cl.elboomlicanray.tvlauncher.data.helper.ConnectedTvInput
+import cl.elboomlicanray.tvlauncher.data.helper.NetworkStatus
+import cl.elboomlicanray.tvlauncher.data.helper.NetworkType
 import cl.elboomlicanray.tvlauncher.data.helper.RemoteBatteryStatus
 import cl.elboomlicanray.tvlauncher.domain.model.TvConnectionState
 import cl.elboomlicanray.tvlauncher.presentation.components.TvBatteryIcon
@@ -56,7 +58,9 @@ fun LauncherTopHeader(
     weatherConditionIcon: String = "☀️",
     weatherDescription: String = "Lican Ray",
     connectionState: TvConnectionState = TvConnectionState.CONNECTED,
-    unitName: String = "Cabaña N°1",
+    networkStatus: NetworkStatus = NetworkStatus(),
+    isPairedSession: Boolean = true,
+    unitName: String = "Alojamientos El Boom",
     connectedInputs: List<ConnectedTvInput> = emptyList(),
     remoteBattery: RemoteBatteryStatus = RemoteBatteryStatus(),
     modifier: Modifier = Modifier,
@@ -322,20 +326,46 @@ fun LauncherTopHeader(
             }
 
             // =====================================================================
-            // INDICADOR VISUAL DE CONEXIÓN (PUNTO VERDE 🟢 / ROJO 🔴)
+            // INDICADOR VISUAL DE INTERNET Y TRANSPORTE (CABLE / WI-FI / SIN RED)
             // =====================================================================
-            val isConnected = connectionState == TvConnectionState.CONNECTED
+            val connInteraction = remember { MutableInteractionSource() }
+            val isConnFocused by connInteraction.collectIsFocusedAsState()
+            val connScale by animateFloatAsState(
+                targetValue = if (isConnFocused) 1.05f else 1.0f,
+                animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f),
+                label = "conn_scale"
+            )
+
+            val isPhysicallyConnected = networkStatus.isConnected
+            val isInternetOk = isPhysicallyConnected && (networkStatus.hasValidatedInternet || connectionState == TvConnectionState.CONNECTED)
             val isAuthError = connectionState == TvConnectionState.AUTH_ERROR
-            val isOffline = connectionState == TvConnectionState.NO_INTERNET
+            val isServerHealthy = connectionState == TvConnectionState.CONNECTED
+
+            val networkIconName = when {
+                !isPhysicallyConnected -> "wifi_off"
+                networkStatus.transportType == NetworkType.ETHERNET -> "ethernet"
+                else -> "wifi"
+            }
+            val transportWord = when (networkStatus.transportType) {
+                NetworkType.ETHERNET -> "Cable"
+                NetworkType.WIFI -> "Wi-Fi"
+                NetworkType.DISCONNECTED -> "Sin red"
+            }
 
             val statusDotColor by androidx.compose.animation.animateColorAsState(targetValue = when {
-                isConnected -> Color(0xFF10B981) // Verde esmeralda vivo
-                isAuthError -> Color(0xFFEF4444) // Rojo advertencia
-                isOffline -> Color(0xFFEF4444)   // Rojo sin internet
-                else -> Color(0xFF94A3B8)
+                !isPhysicallyConnected || isAuthError -> Color(0xFFEF4444)
+                !isInternetOk || !isServerHealthy -> Color(0xFFF59E0B)
+                !isPairedSession -> Color(0xFF38BDF8)
+                else -> Color(0xFF10B981)
             }, animationSpec = tween(150), label = "connection")
 
-            val statusText = if (isConnected) "elboom.cl" else "Sin red"
+            val statusText = when {
+                !isPhysicallyConnected -> "Sin Internet"
+                !networkStatus.hasValidatedInternet && !isServerHealthy -> "$transportWord · Sin red"
+                !isPairedSession -> "$transportWord · Sin vincular"
+                isServerHealthy -> "$transportWord · elboom.cl"
+                else -> "$transportWord · Reconectando"
+            }
 
             val statusPulse = rememberInfiniteTransition(label = "conn_dot_pulse")
             val dotPulseAlpha by statusPulse.animateFloat(
@@ -352,32 +382,67 @@ fun LauncherTopHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
+                    .graphicsLayer { scaleX = connScale; scaleY = connScale }
                     .clip(RoundedCornerShape(50))
                     .background(
-                        if (isConnected) Color.White.copy(alpha = 0.07f) else Color(0xFF7F1D1D).copy(alpha = 0.35f),
+                        when {
+                            isConnFocused -> Color(0x3300E5FF)
+                            !isPhysicallyConnected || isAuthError -> Color(0xFF7F1D1D).copy(alpha = 0.35f)
+                            !isInternetOk -> Color(0xFF78350F).copy(alpha = 0.35f)
+                            else -> Color.White.copy(alpha = 0.07f)
+                        },
                         RoundedCornerShape(50)
                     )
                     .border(
-                        width = 1.dp,
-                        color = if (isConnected) Color.White.copy(alpha = 0.16f) else Color(0xFFEF4444).copy(alpha = 0.6f),
+                        width = if (isConnFocused) 1.5.dp else 1.dp,
+                        color = when {
+                            isConnFocused -> TvTokens.CyanNeon
+                            !isPhysicallyConnected || isAuthError -> Color(0xFFEF4444).copy(alpha = 0.65f)
+                            !isInternetOk -> Color(0xFFF59E0B).copy(alpha = 0.65f)
+                            else -> Color.White.copy(alpha = 0.16f)
+                        },
                         shape = RoundedCornerShape(50)
+                    )
+                    .focusable(interactionSource = connInteraction)
+                    .onKeyEvent { keyEvent ->
+                        val code = keyEvent.nativeKeyEvent.keyCode
+                        if (code == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+                            code == android.view.KeyEvent.KEYCODE_ENTER ||
+                            code == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
+                        ) {
+                            if (keyEvent.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) {
+                                onConnectionIndicatorClick()
+                            }
+                            true
+                        } else false
+                    }
+                    .clickable(
+                        interactionSource = connInteraction,
+                        indication = null,
+                        onClick = onConnectionIndicatorClick
                     )
                     .padding(horizontal = 9.dp, vertical = 5.dp)
             ) {
-                // Punto de estado con pulso respiratorio GPU-only (0 recomposiciones)
+                TvIcon(
+                    name = networkIconName,
+                    size = 13.dp,
+                    color = statusDotColor
+                )
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
-                        .graphicsLayer {
-                            alpha = dotPulseAlpha
-                        }
+                        .size(7.dp)
+                        .graphicsLayer { alpha = dotPulseAlpha }
                         .clip(CircleShape)
                         .background(statusDotColor)
                 )
-
                 Text(
                     text = statusText,
-                    color = if (isConnected) Color.White.copy(alpha = 0.85f) else Color(0xFFFCA5A5),
+                    color = when {
+                        isConnFocused -> TvTokens.CyanNeon
+                        !isPhysicallyConnected || isAuthError -> Color(0xFFFCA5A5)
+                        !isInternetOk -> Color(0xFFFDE68A)
+                        else -> Color.White.copy(alpha = 0.90f)
+                    },
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,

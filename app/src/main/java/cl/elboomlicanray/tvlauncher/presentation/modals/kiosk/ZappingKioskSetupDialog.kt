@@ -72,6 +72,9 @@ fun ZappingKioskSetupDialog(
     var launchOnBoot by remember {
         mutableStateOf(HotelPreferencesHelper.isLaunchOnBootEnabledStatic(context))
     }
+    var zappingStrategy by remember {
+        mutableStateOf(HotelPreferencesHelper.getZappingStrategyStatic(context))
+    }
     var injectionMethod by remember { mutableStateOf(KioskShellCommander.getActiveMethod()) }
     var injectionDetail by remember { mutableStateOf(KioskShellCommander.lastStatusDetail) }
     var isBusy by remember { mutableStateOf(false) }
@@ -79,6 +82,7 @@ fun ZappingKioskSetupDialog(
     var reportMessage by remember { mutableStateOf<String?>(null) }
 
     val isLowRam = remember { KioskPermissionHelper.isLowRamDevice(context) }
+    val isTclTv = remember { KioskShellCommander.isTclTvManufacturer() }
     val deviceIp = remember { KioskShellCommander.getLocalIpv4Address() }
     val primaryFocusRequester = remember { FocusRequester() }
 
@@ -488,11 +492,95 @@ fun ZappingKioskSetupDialog(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Text(
-                            text = if (showAdbGuide) "▲ Ocultar Guía PC/Celular" else "💻 Guía Sin Accesibilidad (PC/Celular)",
+                            text = if (showAdbGuide) "▲ Ocultar Guía PC/Celular" else "💻 Guía PC/Celular",
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 11.5.sp,
                             softWrap = false,
                             maxLines = 1
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Fila 2b: Selector de estrategia Arriba/Abajo en Zapping (Soporte TVs TCL / PageUp / Swipe / Nativo) + Test
+                val strategies = remember {
+                    listOf(
+                        "HARDWARE_CHANNEL" to "📺 Zapping: CH+/CH- (166/167)",
+                        "PAGE_UP_DOWN" to "📺 Zapping: PageUp/Down (TCL)",
+                        "GESTURE_SWIPE" to "📺 Zapping: Gesto Swipe (Sin ADB)",
+                        "PASSTHROUGH_DPAD" to "📺 Zapping: Arriba/Abajo Libre"
+                    )
+                }
+                val currentStrategyLabel = strategies.firstOrNull { it.first == zappingStrategy }?.second
+                    ?: strategies.first().second
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = {
+                            val idx = strategies.indexOfFirst { it.first == zappingStrategy }.coerceAtLeast(0)
+                            val next = strategies[(idx + 1) % strategies.size]
+                            zappingStrategy = next.first
+                            HotelPreferencesHelper.setZappingStrategyStatic(context, next.first)
+                            reportMessage = when (next.first) {
+                                "PAGE_UP_DOWN" -> "Modo TCL activado: Arriba/Abajo enviará PageUp/PageDown (92/93) vía ADB."
+                                "GESTURE_SWIPE" -> "Modo Sin ADB: Arriba/Abajo enviará deslizamiento vertical vía Accesibilidad."
+                                "PASSTHROUGH_DPAD" -> "Arriba/Abajo nativo libre en Zapping (se mantiene bloqueo Izq/Der y Back/Home)."
+                                else -> "Modo estándar: Arriba/Abajo enviará CH+/CH- (166/167) vía ADB."
+                            }
+                        },
+                        colors = ButtonDefaults.colors(
+                            focusedContainerColor = Color(0xFF38BDF8),
+                            focusedContentColor = Color.Black,
+                            containerColor = Color(0xFF0E294B)
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "$currentStrategyLabel ↻",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp,
+                            softWrap = false,
+                            maxLines = 1
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            KioskShellCommander.testChannelSwitch(context, zappingStrategy) { ok, msg ->
+                                mainHandler.post {
+                                    reportMessage = msg
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.colors(
+                            focusedContainerColor = TvTokens.CyanBrand,
+                            focusedContentColor = Color.Black,
+                            containerColor = Color(0xFF1E293B)
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "🧪 Probar CH+",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.5.sp,
+                            softWrap = false,
+                            maxLines = 1
+                        )
+                    }
+
+                    if (isTclTv) {
+                        Text(
+                            text = "TV TCL detectada: si CH+ no cambia en Zapping, prueba 'PageUp/Down (TCL)' o 'Gesto Swipe'.",
+                            fontSize = 10.5.sp,
+                            color = Color(0xFFFCD34D),
+                            modifier = Modifier.weight(1f),
+                            maxLines = 2
                         )
                     }
                 }

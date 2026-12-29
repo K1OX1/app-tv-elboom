@@ -67,9 +67,11 @@ fun WelcomeHeroPanel(
     guestStay: GuestStayInfo,
     cabinImageUrl: String? = null,
     selectedLanguage: String = "ES",
+    isPairedSession: Boolean = true,
     modifier: Modifier = Modifier,
     onPayBalance: () -> Unit = {},
-    onDismissCleaningOrWelcomeGuest: () -> Unit = {}
+    onDismissCleaningOrWelcomeGuest: () -> Unit = {},
+    onOpenQrPairing: () -> Unit = {}
 ) {
     val strings = remember(selectedLanguage) { AppStringsCatalog.get(selectedLanguage) }
 
@@ -144,7 +146,7 @@ fun WelcomeHeroPanel(
     ) {
         // 1. Fotografía real de cabaña alineada a la derecha (decodificada a 720x420 RGB_565)
         val context = androidx.compose.ui.platform.LocalContext.current
-        val photoModel = if (!cabinImageUrl.isNullOrBlank() && !cabinImageUrl.contains("postimg.cc")) {
+        val photoModel = if (isPairedSession && !cabinImageUrl.isNullOrBlank() && !cabinImageUrl.contains("postimg.cc")) {
             cabinImageUrl
         } else {
             R.drawable.bg_cabana
@@ -206,6 +208,98 @@ fun WelcomeHeroPanel(
                 .padding(horizontal = 22.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
+            if (!isPairedSession) {
+                Column {
+                    Text(
+                        text = "BIENVENIDO A",
+                        color = TvTokens.CyanNeon,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Alojamientos El Boom",
+                        color = Color.White,
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = (-0.5).sp,
+                        lineHeight = 34.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TvIcon(name = "home", size = 17.dp, color = Color.White)
+                        Spacer(modifier = Modifier.width(7.dp))
+                        Column {
+                            Text("Licán Ray · Lago Calafquén", color = TvTokens.TextMuted, fontSize = 10.sp)
+                            Text("Televisor sin cabaña vinculada", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0x3338BDF8))
+                        .border(1.dp, Color(0xCC38BDF8), RoundedCornerShape(50))
+                        .padding(horizontal = 11.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "🔓 MODO PÚBLICO · CERO DATOS PRIVADOS",
+                        color = TvTokens.BlueSky,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.5.sp
+                    )
+                }
+
+                Text(
+                    text = "Disfruta TV en vivo, streaming, clima y guía turística. Vincula este televisor con código QR para activar reservas y datos de una cabaña.",
+                    color = Color(0xFFE2E8F0),
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                )
+
+                val pairInteraction = remember { MutableInteractionSource() }
+                val isPairFocused by pairInteraction.collectIsFocusedAsState()
+                val pairScale by animateFloatAsState(
+                    targetValue = if (isPairFocused) 1.03f else 1.0f,
+                    animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f),
+                    label = "pair_scale"
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer { scaleX = pairScale; scaleY = pairScale }
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isPairFocused) Color(0x5200E5FF) else Color(0x2600E5FF), RoundedCornerShape(10.dp))
+                        .border(if (isPairFocused) 1.8.dp else 1.dp, TvTokens.CyanNeon, RoundedCornerShape(10.dp))
+                        .focusable(interactionSource = pairInteraction)
+                        .onKeyEvent { keyEvent ->
+                            if (keyEvent.type == KeyEventType.KeyUp && (keyEvent.key == Key.DirectionCenter || keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter)) {
+                                onOpenQrPairing()
+                                true
+                            } else false
+                        }
+                        .clickable(interactionSource = pairInteraction, indication = null, onClick = onOpenQrPairing)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TvIcon(name = "external", size = 14.dp, color = TvTokens.CyanNeon)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Vincular televisor con código QR",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    TvIcon(name = "chevron_right", size = 11.dp, color = TvTokens.CyanNeon)
+                }
+            } else {
             val isCleaning = guestStay.screenState == ScreenStayState.CLEANING
             val isPrepared = guestStay.screenState == ScreenStayState.PREPARED
             val isStandby = guestStay.screenState == ScreenStayState.STANDBY
@@ -615,6 +709,7 @@ fun WelcomeHeroPanel(
             } else {
                 // Espacio inferior limpio para preservar altura exacta y balance visual
                 Spacer(modifier = Modifier.height(4.dp))
+            }
             }
         }
     }

@@ -55,6 +55,7 @@ fun PersistentLiveTvFrame(
     modifier: Modifier = Modifier,
     isPlaybackActive: Boolean = true,
     isModalOverlayOpen: Boolean = false,
+    isNetworkConnected: Boolean = true,
     selectedLanguage: String = "ES"
 ) {
     val context = LocalContext.current
@@ -94,7 +95,7 @@ fun PersistentLiveTvFrame(
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
     }
     var suspended by remember { mutableStateOf(false) }
-    val allowEngineAlive = isPlaybackActive && isResumed && !suspended
+    val allowEngineAlive = isPlaybackActive && isNetworkConnected && isResumed && !suspended
     val shouldActivelyPlay = allowEngineAlive && !isModalOverlayOpen
 
     // A released player owns no decoder or sample buffers while another screen is open.
@@ -105,9 +106,12 @@ fun PersistentLiveTvFrame(
         previous?.release()
     }
 
-    LaunchedEffect(isPlaybackActive, isResumed, isModalOverlayOpen) {
-        if (isPlaybackActive && isResumed && !isModalOverlayOpen) {
+    LaunchedEffect(isPlaybackActive, isNetworkConnected, isResumed, isModalOverlayOpen) {
+        if (isPlaybackActive && isNetworkConnected && isResumed && !isModalOverlayOpen) {
             suspended = false
+        }
+        if (!isNetworkConnected) {
+            releasePreview()
         }
     }
 
@@ -311,7 +315,7 @@ fun PersistentLiveTvFrame(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(Color(0xFFDC2626))
+                        .background(if (isNetworkConnected) Color(0xFFDC2626) else Color(0xFF92400E))
                         .padding(horizontal = 9.dp, vertical = 3.5.dp)
                 ) {
                     val livePulse = rememberInfiniteTransition(label = "live_dot_pulse")
@@ -328,13 +332,13 @@ fun PersistentLiveTvFrame(
                         Box(
                             modifier = Modifier
                                 .size(6.dp)
-                                .graphicsLayer { alpha = liveDotAlpha }
+                                .graphicsLayer { alpha = if (isNetworkConnected) liveDotAlpha else 1f }
                                 .clip(CircleShape)
                                 .background(Color.White)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            text = strings.liveBadge,
+                            text = if (isNetworkConnected) strings.liveBadge else "OFFLINE",
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.Black,
                             color = Color.White,
@@ -394,9 +398,9 @@ fun PersistentLiveTvFrame(
                         color = Color.White
                     )
                     Text(
-                        text = "Noticias centrales",
+                        text = if (isNetworkConnected) "Noticias centrales" else "Sin conexión · Esperando red",
                         fontSize = 11.sp,
-                        color = TvTokens.TextMuted
+                        color = if (isNetworkConnected) TvTokens.TextMuted else Color(0xFFFCD34D)
                     )
                 }
             }

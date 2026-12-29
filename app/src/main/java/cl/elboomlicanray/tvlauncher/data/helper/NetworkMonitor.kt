@@ -17,58 +17,86 @@ enum class NetworkType {
 }
 
 data class NetworkStatus(
-    val type: NetworkType = NetworkType.WIFI,
-    val isConnected: Boolean = true
+    val type: NetworkType = NetworkType.DISCONNECTED,
+    val transportType: NetworkType = NetworkType.DISCONNECTED,
+    val isConnected: Boolean = false,
+    val hasValidatedInternet: Boolean = false
 )
 
 object NetworkMonitor {
 
-    fun observeNetwork(context: Context): Flow<NetworkStatus> = callbackFlow {
+    @Volatile
+    var currentStatusSnapshot: NetworkStatus = NetworkStatus()
+        private set
+
+    fun readCurrentStatus(context: Context): NetworkStatus {
         val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return NetworkStatus(NetworkType.DISCONNECTED, NetworkType.DISCONNECTED, isConnected = false, hasValidatedInternet = false)
+        val activeNetwork = cm.activeNetwork
+            ?: return NetworkStatus(NetworkType.DISCONNECTED, NetworkType.DISCONNECTED, isConnected = false, hasValidatedInternet = false)
+        val caps = cm.getNetworkCapabilities(activeNetwork)
+            ?: return NetworkStatus(NetworkType.DISCONNECTED, NetworkType.DISCONNECTED, isConnected = false, hasValidatedInternet = false)
+
+        val hasInternetCap = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        val isValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        val isEthernet = caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        val isWifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+
+        val transport = when {
+            isEthernet -> NetworkType.ETHERNET
+            isWifi -> NetworkType.WIFI
+            hasInternetCap -> NetworkType.WIFI
+            else -> NetworkType.DISCONNECTED
+        }
+
+        val status = when {
+            !hasInternetCap || transport == NetworkType.DISCONNECTED ->
+                NetworkStatus(NetworkType.DISCONNECTED, NetworkType.DISCONNECTED, isConnected = false, hasValidatedInternet = false)
+            else ->
+                NetworkStatus(
+                    type = transport,
+                    transportType = transport,
+                    isConnected = true,
+                    hasValidatedInternet = isValidated
+                )
+        }
+        currentStatusSnapshot = status
+        return status
+    }
+
+    fun observeNetwork(context: Context): Flow<NetworkStatus> = callbackFlow {
+        val appContext = context.applicationContext
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         if (cm == null) {
-            trySend(NetworkStatus(NetworkType.DISCONNECTED, false))
+            val offline = NetworkStatus(NetworkType.DISCONNECTED, NetworkType.DISCONNECTED, false, false)
+            currentStatusSnapshot = offline
+            trySend(offline)
             close()
             return@callbackFlow
         }
 
-        fun currentStatus(): NetworkStatus {
-            val activeNetwork = cm.activeNetwork ?: return NetworkStatus(NetworkType.DISCONNECTED, false)
-            val caps = cm.getNetworkCapabilities(activeNetwork) ?: return NetworkStatus(NetworkType.DISCONNECTED, false)
-            val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            val isEthernet = caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-            val isWifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-
-            return when {
-                !hasInternet -> NetworkStatus(NetworkType.DISCONNECTED, false)
-                isEthernet -> NetworkStatus(NetworkType.ETHERNET, true)
-                isWifi -> NetworkStatus(NetworkType.WIFI, true)
-                else -> NetworkStatus(NetworkType.WIFI, true)
-            }
-        }
-
-        // Emisión inmediata del estado actual
-        trySend(currentStatus())
+        trySend(readCurrentStatus(appContext))
 
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                trySend(currentStatus())
+                trySend(readCurrentStatus(appContext))
             }
 
             override fun onLost(network: Network) {
-                trySend(currentStatus())
+                trySend(readCurrentStatus(appContext))
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                trySend(currentStatus())
+                trySend(readCurrentStatus(appContext))
             }
         }
 
         try {
-            val request = NetworkRequest.Builder().build()
-            cm.registerNetworkCallback(request, callback)
+            cm.registerDefaultNetworkCallback(callback)
         } catch (_: Exception) {
             try {
-                cm.registerDefaultNetworkCallback(callback)
+                val request = NetworkRequest.Builder().build()
+                cm.registerNetworkCallback(request, callback)
             } catch (_: Exception) {}
         }
 

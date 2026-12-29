@@ -42,6 +42,9 @@ object OtaUpdateManager {
     private const val DEFAULT_USER_AGENT = "Mozilla/5.0 (Linux; Android 10; TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 BoomLauncher/1.0"
 
     suspend fun checkUpdate(context: Context, currentVersionCode: Long): UpdateInfo? = withContext(Dispatchers.IO) {
+        if (!cl.elboomlicanray.tvlauncher.data.helper.NetworkMonitor.readCurrentStatus(context).isConnected) {
+            return@withContext null
+        }
         for (baseUrl in UPDATE_METADATA_URLS) {
             var connection: HttpURLConnection? = null
             try {

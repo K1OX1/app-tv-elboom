@@ -2,14 +2,18 @@ package cl.elboomlicanray.tvlauncher
 
 import android.media.tv.TvInputInfo
 import android.media.tv.TvInputManager
+import android.view.KeyEvent
+import cl.elboomlicanray.tvlauncher.data.helper.HotelPreferencesHelper
 import cl.elboomlicanray.tvlauncher.data.helper.KioskPermissionHelper
 import cl.elboomlicanray.tvlauncher.data.helper.TvInputSourceHelper
 import cl.elboomlicanray.tvlauncher.data.repository.HotelTvRepository
 import cl.elboomlicanray.tvlauncher.domain.model.GuestStayInfo
 import cl.elboomlicanray.tvlauncher.domain.model.ScreenStayState
+import cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode
 import cl.elboomlicanray.tvlauncher.presentation.modals.stay.CabinMediaPrefetcher
 import cl.elboomlicanray.tvlauncher.presentation.playback.ExtractedYoutubeStream
 import cl.elboomlicanray.tvlauncher.presentation.playback.NewPipeYoutubeExtractor
+import cl.elboomlicanray.tvlauncher.service.KioskShellCommander
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -176,6 +180,62 @@ class LauncherUpgradesTest {
         assertEquals(
             "com.google.android.marvin.talkback/.TalkBackService:${KioskPermissionHelper.SERVICE_FLAT_COMPONENT}",
             combined
+        )
+    }
+
+    @Test
+    fun resolveTvSessionModeBlocksStandaloneFromEverPairing() {
+        assertEquals(
+            TvSessionMode.STANDALONE_PUBLIC,
+            HotelPreferencesHelper.resolveTvSessionMode(
+                isUnitConfigured = true,
+                hasValidCookie = true,
+                isStandaloneMode = true
+            )
+        )
+        assertEquals(
+            TvSessionMode.PAIRED,
+            HotelPreferencesHelper.resolveTvSessionMode(
+                isUnitConfigured = true,
+                hasValidCookie = true,
+                isStandaloneMode = false
+            )
+        )
+        assertEquals(
+            TvSessionMode.UNPAIRED,
+            HotelPreferencesHelper.resolveTvSessionMode(
+                isUnitConfigured = false,
+                hasValidCookie = true,
+                isStandaloneMode = false
+            )
+        )
+    }
+
+    @Test
+    fun zappingChannelStrategyMapsTclPageUpDownAndStandardChannelKeys() {
+        assertEquals(
+            KeyEvent.KEYCODE_CHANNEL_UP,
+            KioskShellCommander.resolveChannelTargetKeyCode("HARDWARE_CHANNEL", isUp = true)
+        )
+        assertEquals(
+            KeyEvent.KEYCODE_CHANNEL_DOWN,
+            KioskShellCommander.resolveChannelTargetKeyCode("HARDWARE_CHANNEL", isUp = false)
+        )
+        assertEquals(
+            KeyEvent.KEYCODE_PAGE_UP,
+            KioskShellCommander.resolveChannelTargetKeyCode("PAGE_UP_DOWN", isUp = true)
+        )
+        assertEquals(
+            KeyEvent.KEYCODE_PAGE_DOWN,
+            KioskShellCommander.resolveChannelTargetKeyCode("PAGE_UP_DOWN", isUp = false)
+        )
+        assertEquals(
+            null,
+            KioskShellCommander.resolveChannelTargetKeyCode("GESTURE_SWIPE", isUp = true)
+        )
+        assertEquals(
+            null,
+            KioskShellCommander.resolveChannelTargetKeyCode("PASSTHROUGH_DPAD", isUp = false)
         )
     }
 }

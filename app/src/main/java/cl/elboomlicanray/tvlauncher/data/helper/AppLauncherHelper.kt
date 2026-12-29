@@ -107,6 +107,22 @@ class AppLauncherHelper @Inject constructor(
                             }
                         }
                     }
+                    // Intento 4: Apps de Configuración del sistema (Settings.ACTION_SETTINGS en TCL / Google TV / Android TV)
+                    if (launchIntent == null &&
+                        (pkg.contains("settings", ignoreCase = true) || pkg.equals("com.android.tv.settings", ignoreCase = true))
+                    ) {
+                        val settingsQuery = Intent(android.provider.Settings.ACTION_SETTINGS).apply {
+                            setPackage(pkg)
+                        }
+                        val resolve = packageManager.queryIntentActivities(settingsQuery, 0)
+                            .firstOrNull { it.activityInfo.exported }
+                            ?: packageManager.queryIntentActivities(settingsQuery, 0).firstOrNull()
+                        if (resolve != null) {
+                            launchIntent = Intent(android.provider.Settings.ACTION_SETTINGS).apply {
+                                setClassName(pkg, resolve.activityInfo.name)
+                            }
+                        }
+                    }
                     if (launchIntent != null) {
                         intentCache[packageName] = launchIntent
                         break
@@ -174,12 +190,25 @@ class AppLauncherHelper @Inject constructor(
         }
     }
 
+    fun openSystemSettings(context: Context): Boolean {
+        cl.elboomlicanray.tvlauncher.service.KioskState.adminHomeBypassUntilMs = System.currentTimeMillis() + 120_000L
+        return try {
+            val intent = Intent(android.provider.Settings.ACTION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     /**
      * Obtiene la lista de aplicaciones reales instaladas en el sistema (TV y estándar),
-     * excluyendo herramientas internas del sistema y el propio Kiosco Launcher.
-     * Únicamente incluye aplicaciones instaladas que el usuario puede ejecutar.
+     * incluyendo Ajustes/Configuración de Android TV aunque no declare ACTION_MAIN.
+     * Solo pre-decodifica bitmaps para [decodeBitmapsForPackages] (o todas si está vacío) para ahorrar RAM en el arranque.
      */
-    fun getInstalledTvApps(): List<AppItem> {
+    fun getInstalledTvApps(decodeBitmapsForPackages: Set<String> = emptySet()): List<AppItem> {
         // 1. Apps con Leanback Launcher (TV nativo con D-Pad)
         val tvIntent = Intent(Intent.ACTION_MAIN, null).apply {
             addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
@@ -235,8 +264,32 @@ class AppLauncherHelper @Inject constructor(
         for (resolveInfo in initialResolves) {
             val pkg = resolveInfo.activityInfo.packageName
             if (hiddenPackages.contains(pkg)) continue
-            scannedApps[pkg] = createAppItemFromResolveInfo(resolveInfo, pkg)
+            val decodeBmp = decodeBitmapsForPackages.isEmpty() || decodeBitmapsForPackages.contains(pkg)
+            scannedApps[pkg] = createAppItemFromResolveInfo(resolveInfo, pkg, decodeBitmaps = decodeBmp)
         }
+
+        // 3b. Descubrimiento explícito de Configuración / Ajustes nativos de Android TV (Settings.ACTION_SETTINGS),
+        // ya que muchas TVs TCL / Google TV no la registran bajo CATEGORY_LAUNCHER ni ACTION_MAIN.
+        try {
+            val settingsIntent = Intent(android.provider.Settings.ACTION_SETTINGS)
+            val settingsResolves = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.queryIntentActivities(settingsIntent, flags as PackageManager.ResolveInfoFlags)
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.queryIntentActivities(settingsIntent, 0)
+            }
+            for (resolveInfo in settingsResolves) {
+                val pkg = resolveInfo.activityInfo.packageName
+                if (scannedApps.containsKey(pkg) || hiddenPackages.contains(pkg)) continue
+                val decodeBmp = decodeBitmapsForPackages.isEmpty() || decodeBitmapsForPackages.contains(pkg)
+                scannedApps[pkg] = createAppItemFromResolveInfo(
+                    resolveInfo = resolveInfo,
+                    pkg = pkg,
+                    subtitleOverride = "Ajustes del TV",
+                    decodeBitmaps = decodeBmp
+                )
+            }
+        } catch (_: Exception) {}
 
         // 4. Búsqueda exhaustiva sobre todos los paquetes instalados
         // Cubre Google Play Store (com.android.vending), Google Apps, APKs sideloaded y utilidades
@@ -250,6 +303,7 @@ class AppLauncherHelper @Inject constructor(
             for (p in installedPackages) {
                 val pkg = p.packageName
                 if (scannedApps.containsKey(pkg) || hiddenPackages.contains(pkg)) continue
+                val decodeBmp = decodeBitmapsForPackages.isEmpty() || decodeBitmapsForPackages.contains(pkg)
 
                 val launchIntent = packageManager.getLeanbackLaunchIntentForPackage(pkg)
                     ?: packageManager.getLaunchIntentForPackage(pkg)
@@ -257,9 +311,9 @@ class AppLauncherHelper @Inject constructor(
                 if (launchIntent != null) {
                     val resolve = try { packageManager.resolveActivity(launchIntent, 0) } catch (_: Exception) { null }
                     if (resolve != null) {
-                        scannedApps[pkg] = createAppItemFromResolveInfo(resolve, pkg)
+                        scannedApps[pkg] = createAppItemFromResolveInfo(resolve, pkg, decodeBitmaps = decodeBmp)
                     } else {
-                        val fallbackItem = createAppItemFromPackage(pkg)
+                        val fallbackItem = createAppItemFromPackage(pkg, decodeBitmaps = decodeBmp)
                         if (fallbackItem != null) {
                             scannedApps[pkg] = fallbackItem
                         }
@@ -270,7 +324,7 @@ class AppLauncherHelper @Inject constructor(
                         val resolves = packageManager.queryIntentActivities(mainQuery, 0)
                         val candidate = resolves.firstOrNull { it.activityInfo.exported } ?: resolves.firstOrNull()
                         if (candidate != null) {
-                            scannedApps[pkg] = createAppItemFromResolveInfo(candidate, pkg)
+                            scannedApps[pkg] = createAppItemFromResolveInfo(candidate, pkg, decodeBitmaps = decodeBmp)
                         }
                     } catch (_: Exception) {}
                 }
@@ -293,7 +347,9 @@ class AppLauncherHelper @Inject constructor(
             "com.esaba.downloader" to 10,
             "com.android.chrome" to 11,
             "com.tiktok.tv" to 12,
-            "com.android.mgstv" to 13
+            "com.android.mgstv" to 13,
+            "com.android.tv.settings" to 14,
+            "com.android.settings" to 15
         )
 
         return scannedApps.values.sortedWith(
@@ -302,11 +358,21 @@ class AppLauncherHelper @Inject constructor(
         )
     }
 
-    private fun createAppItemFromResolveInfo(resolveInfo: android.content.pm.ResolveInfo, pkg: String): AppItem {
-        val label = try {
-            resolveInfo.loadLabel(packageManager).toString().trim().ifBlank { pkg }
+    private fun createAppItemFromResolveInfo(
+        resolveInfo: android.content.pm.ResolveInfo,
+        pkg: String,
+        subtitleOverride: String? = null,
+        decodeBitmaps: Boolean = true
+    ): AppItem {
+        val rawLabel = try {
+            resolveInfo.loadLabel(packageManager).toString().trim()
         } catch (_: Exception) {
-            pkg
+            ""
+        }
+        val label = when {
+            rawLabel.isNotBlank() && !rawLabel.equals(pkg, ignoreCase = true) -> rawLabel
+            pkg.contains("settings", ignoreCase = true) -> "Configuración TV"
+            else -> pkg
         }
 
         val rawBanner = resolveInfo.activityInfo.loadBanner(packageManager)
@@ -322,13 +388,13 @@ class AppLauncherHelper @Inject constructor(
                 (rawIcon.intrinsicWidth.toFloat() / rawIcon.intrinsicHeight.toFloat() > 1.3f)
         val effectiveBanner = rawBanner ?: if (isIconWide) rawIcon else null
 
-        val bannerBitmap = drawableToComposeBitmap(effectiveBanner, 320, 180)
-        val iconBitmap = if (bannerBitmap == null) drawableToComposeBitmap(rawIcon, 120, 120) else null
+        val bannerBitmap = if (decodeBitmaps) drawableToComposeBitmap(effectiveBanner, 320, 180) else null
+        val iconBitmap = if (decodeBitmaps && bannerBitmap == null) drawableToComposeBitmap(rawIcon, 120, 120) else null
 
         return AppItem(
             id = pkg,
             name = label,
-            subtitle = "App Instalada",
+            subtitle = subtitleOverride ?: "App Instalada",
             packageName = pkg,
             isSystemOrPreinstalled = true,
             category = AppCategory.STREAMING,
@@ -339,7 +405,7 @@ class AppLauncherHelper @Inject constructor(
         )
     }
 
-    private fun createAppItemFromPackage(pkg: String): AppItem? {
+    private fun createAppItemFromPackage(pkg: String, decodeBitmaps: Boolean = true): AppItem? {
         return try {
             val appInfo = packageManager.getApplicationInfo(pkg, 0)
             val label = packageManager.getApplicationLabel(appInfo).toString().trim().ifBlank { pkg }
@@ -350,8 +416,8 @@ class AppLauncherHelper @Inject constructor(
                     (rawIcon.intrinsicWidth.toFloat() / rawIcon.intrinsicHeight.toFloat() > 1.3f)
             val effectiveBanner = rawBanner ?: if (isIconWide) rawIcon else null
 
-            val bannerBitmap = drawableToComposeBitmap(effectiveBanner, 320, 180)
-            val iconBitmap = if (bannerBitmap == null) drawableToComposeBitmap(rawIcon, 120, 120) else null
+            val bannerBitmap = if (decodeBitmaps) drawableToComposeBitmap(effectiveBanner, 320, 180) else null
+            val iconBitmap = if (decodeBitmaps && bannerBitmap == null) drawableToComposeBitmap(rawIcon, 120, 120) else null
 
             AppItem(
                 id = pkg,

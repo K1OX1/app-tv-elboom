@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.sp
 import cl.elboomlicanray.tvlauncher.presentation.home.ActivityDialog as Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Text
+import cl.elboomlicanray.tvlauncher.data.helper.NetworkStatus
+import cl.elboomlicanray.tvlauncher.data.helper.NetworkType
 import cl.elboomlicanray.tvlauncher.domain.model.AccommodationUnit
 import cl.elboomlicanray.tvlauncher.domain.model.ConnectionStatusInfo
 import cl.elboomlicanray.tvlauncher.domain.model.GuestStayInfo
@@ -54,6 +56,8 @@ private val TextMuted = Color(0xFF94A3B8)
 fun ConnectionStatusDialog(
     unit: AccommodationUnit,
     connectionStatus: ConnectionStatusInfo,
+    networkStatus: NetworkStatus = NetworkStatus(),
+    isPairedSession: Boolean = true,
     stay: GuestStayInfo,
     onReconfigurePin: () -> Unit,
     onRefreshConnection: () -> Unit,
@@ -79,10 +83,25 @@ fun ConnectionStatusDialog(
     }
 
     val statusTitle = when {
+        !networkStatus.isConnected -> "🔴 Sin Conexión de Red"
+        !networkStatus.hasValidatedInternet && !isConnected -> "🟡 Red Local sin Salida a Internet"
+        !isPairedSession -> "🔵 Modo Público · Televisor sin Vincular"
         isConnected -> "🟢 Conexión Activa y Segura"
-        isAuthError -> "🔴 Token Inválido o Modificado (401)"
-        isOffline -> "🔴 Sin Conexión a Internet"
+        isAuthError -> "🔴 Sesión Inválida o Revocada (401)"
+        isOffline -> "🟡 Reconectando con elboom.cl..."
         else -> "⚪ Configuración Pendiente"
+    }
+
+    val transportSummary = when (networkStatus.transportType) {
+        NetworkType.ETHERNET -> "Cable Ethernet (RJ45)"
+        NetworkType.WIFI -> "Red Inalámbrica Wi-Fi"
+        NetworkType.DISCONNECTED -> "Desconectado (sin cable ni Wi-Fi)"
+    }
+    val internetValidatedText = when {
+        !networkStatus.isConnected -> "No"
+        networkStatus.hasValidatedInternet -> "Sí (validado por Android)"
+        isConnected -> "Sí (confirmado por elboom.cl)"
+        else -> "Sin salida externa"
     }
 
     val lastVerifiedText = remember(connectionStatus.lastVerifiedTimestamp) {
@@ -170,11 +189,16 @@ fun ConnectionStatusDialog(
 
                             Spacer(modifier = Modifier.height(4.dp))
 
+                            val cabinLine = if (isPairedSession && unit.id > 0) {
+                                "• Cabaña vinculada: ${unit.name} (ID #${unit.id})\n• Red Wi-Fi Starlink: ${stay.wifiNetwork}\n"
+                            } else {
+                                "• Estado QR: Televisor público sin cabaña vinculada\n"
+                            }
                             Text(
-                                text = "• Cabaña vinculada: ${unit.name} (ID #${unit.id})\n" +
+                                text = "• Tipo de red: $transportSummary\n" +
+                                        "• Internet: $internetValidatedText\n" +
+                                        cabinLine +
                                         "• Última verificación: $lastVerifiedText\n" +
-                                        "• Red Wi-Fi Starlink: ${stay.wifiNetwork}\n" +
-                                        "• Clave Wi-Fi: ${stay.wifiPassword}\n" +
                                         "• Servidor central: https://elboom.cl/api/hotel-tv",
                                 fontSize = 12.sp,
                                 color = TextMuted,
@@ -220,8 +244,8 @@ fun ConnectionStatusDialog(
                         )
 
                         SetupModalButton(
-                            label = "🔑 Actualizar PIN",
-                            isPrimary = !isConnected,
+                            label = if (isPairedSession) "📱 Cambiar / Re-vincular QR" else "🔗 Vincular con QR",
+                            isPrimary = !isConnected || !isPairedSession,
                             modifier = Modifier
                                 .weight(1f)
                                 .focusRequester(if (!isConnected) initialFocus else FocusRequester()),

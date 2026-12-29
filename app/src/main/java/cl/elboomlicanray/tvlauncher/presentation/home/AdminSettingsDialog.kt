@@ -84,6 +84,7 @@ private val TextMuted = Color(0xFF94A3B8)
 @Composable
 fun AdminSettingsDialog(
     currentUnitId: Int,
+    isPairedSession: Boolean = true,
     availableApps: List<AppItem> = emptyList(),
     initiallySelectedApps: Set<String> = emptySet(),
     onReorderApps: (List<AppItem>) -> Unit,
@@ -91,6 +92,7 @@ fun AdminSettingsDialog(
     onSaveUnit: (Int) -> Unit,
     onSaveApps: (Set<String>) -> Unit = {},
     onOpenKioskSetup: () -> Unit,
+    onOpenSystemSettings: () -> Unit = {},
     onCheckUpdateNow: () -> Unit = {},
     isSmartDnsEnabled: Boolean = false,
     smartDnsIp: String = "104.198.180.125",
@@ -522,12 +524,20 @@ fun AdminSettingsDialog(
                                                 AdminSmallActionButton(
                                                     label = if (isUnitForceClean) "🟢 Alojamiento LIMPIO (Activo)" else "🧹 Marcar LIMPIO / Modo Huésped",
                                                     onClick = {
-                                                        onToggleForceClean()
-                                                        Toast.makeText(
-                                                            context,
-                                                            if (isUnitForceClean) "Modo automático de aseo restaurado." else "¡Alojamiento marcado LIMPIO! Mostrando bienvenida al huésped.",
-                                                            Toast.LENGTH_SHORT
-                                                        ).show()
+                                                        if (!isPairedSession) {
+                                                            Toast.makeText(
+                                                                context,
+                                                                "Vincula esta TV con código QR para operar el estado de aseo.",
+                                                                Toast.LENGTH_LONG
+                                                            ).show()
+                                                        } else {
+                                                            onToggleForceClean()
+                                                            Toast.makeText(
+                                                                context,
+                                                                if (isUnitForceClean) "Modo automático de aseo restaurado." else "¡Alojamiento marcado LIMPIO! Mostrando bienvenida al huésped.",
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        }
                                                     }
                                                 )
                                             }
@@ -679,17 +689,19 @@ fun AdminSettingsDialog(
                                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                                         ) {
                                             AdminSecurityFeatureCard(
-                                                title = "🌄 Salvapantallas Ambiental",
-                                                description = "Se activa automáticamente tras inactividad mostrando fotos de Lican Ray, reloj y clima para proteger la pantalla LED/OLED.",
-                                                actionLabel = "Protección 24/7 Activa",
-                                                isActionEnabled = false,
+                                                title = "⚙️ Ajustes Nativos Android TV",
+                                                description = "Abre directamente la configuración completa del televisor aunque esté oculta para los huéspedes en la pantalla principal.",
+                                                actionLabel = "Abrir Configuración TV",
                                                 modifier = Modifier.weight(1f),
-                                                onClick = {}
+                                                onClick = {
+                                                    onDismiss()
+                                                    onOpenSystemSettings()
+                                                }
                                             )
 
                                             AdminSecurityFeatureCard(
                                                 title = "🏨 Sistema Nobeds PMS",
-                                                description = "Sincroniza en tiempo real los nombres de huéspedes, fechas de check-in/check-out y red Wi-Fi según la cabaña configurada.",
+                                                description = "Sincroniza en tiempo real los nombres de huéspedes, fechas de check-in/check-out y salvapantallas según la cabaña vinculada.",
                                                 actionLabel = "Sincronización Automática",
                                                 isActionEnabled = false,
                                                 modifier = Modifier.weight(1f),
@@ -927,9 +939,11 @@ fun AdminSettingsDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val selectedUnit = OFFICIAL_ACCOMMODATION_UNITS.firstOrNull { it.id == selectedUnitId }
+                            val selectedUnit = if (isPairedSession) {
+                                OFFICIAL_ACCOMMODATION_UNITS.firstOrNull { it.id == selectedUnitId }
+                            } else null
                             Text(
-                                text = "Alojamiento seleccionado: ${selectedUnit?.name ?: "Sin asignar"} · Apps visibles: ${if (selectedAppPackages.isEmpty()) availableApps.size else selectedAppPackages.size} de ${availableApps.size}",
+                                text = "Alojamiento: ${selectedUnit?.name ?: "Sin vincular (requiere QR)"} · Apps visibles: ${if (selectedAppPackages.isEmpty()) availableApps.size else selectedAppPackages.size} de ${availableApps.size}",
                                 fontSize = 12.5.sp,
                                 color = TextMuted
                             )
@@ -945,9 +959,11 @@ fun AdminSettingsDialog(
                                     label = "💾 Guardar y Aplicar",
                                     isPrimary = true,
                                     onClick = {
-                                        onSaveUnit(selectedUnitId)
+                                        if (isPairedSession) {
+                                            onSaveUnit(selectedUnitId)
+                                        }
                                         onSaveApps(selectedAppPackages)
-                                        Toast.makeText(context, "Ajustes de hotel guardados con éxito", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Ajustes guardados con éxito", Toast.LENGTH_SHORT).show()
                                         onDismiss()
                                     }
                                 )

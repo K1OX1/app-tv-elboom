@@ -78,11 +78,14 @@ object CabinMediaPrefetcher {
         allImages: List<String>,
         youtubeUrl: String?
     ) = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        if (!cl.elboomlicanray.tvlauncher.data.helper.NetworkMonitor.readCurrentStatus(appContext).isConnected) {
+            return@withContext
+        }
         val photos = filterGalleryPhotos(allImages)
         if (photos.isEmpty() && youtubeUrl.isNullOrBlank()) return@withContext
 
         val loader = Coil.imageLoader(context)
-        val appContext = context.applicationContext
 
         if (!youtubeUrl.isNullOrBlank()) {
             try {

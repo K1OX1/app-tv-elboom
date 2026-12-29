@@ -87,12 +87,16 @@ class TvLauncherApp : Application(), ImageLoaderFactory {
                         "Mozilla/5.0 (Linux; Android 11; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
                     )
                     .build()
+                // Fail fast offline so UI falls back to disk cache or drawables immediately.
+                if (!cl.elboomlicanray.tvlauncher.data.helper.NetworkMonitor.currentStatusSnapshot.isConnected) {
+                    throw java.io.IOException("Sin conexión de red")
+                }
                 var lastErr: java.io.IOException? = null
                 var attempt = 0
                 while (attempt < 2) {
                     try {
                         val response = chain.proceed(req)
-                        if (response.isSuccessful || response.code in 400..404) {
+                        if (response.isSuccessful || response.code in 400..404 || attempt == 1) {
                             return@addInterceptor response
                         }
                         response.close()
@@ -100,12 +104,15 @@ class TvLauncherApp : Application(), ImageLoaderFactory {
                         lastErr = e
                     }
                     attempt++
-                    if (attempt < 2) {
-                        try { Thread.sleep(250L) } catch (_: InterruptedException) {}
+                    if (attempt < 2 &&
+                        cl.elboomlicanray.tvlauncher.data.helper.NetworkMonitor.currentStatusSnapshot.isConnected
+                    ) {
+                        try { Thread.sleep(200L) } catch (_: InterruptedException) {}
+                    } else {
+                        break
                     }
                 }
-                lastErr?.let { throw it }
-                chain.proceed(req)
+                throw (lastErr ?: java.io.IOException("Error de red cargando imagen"))
             }
             .build()
 
@@ -144,21 +151,31 @@ class TvLauncherApp : Application(), ImageLoaderFactory {
         private val maxHeight: Int
     ) : Interceptor {
         override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+            val isOffline = !cl.elboomlicanray.tvlauncher.data.helper.NetworkMonitor.currentStatusSnapshot.isConnected
             val size = chain.size
             val widthPx = (size.width as? Dimension.Pixels)?.px
             val heightPx = (size.height as? Dimension.Pixels)?.px
 
             val needsCap = widthPx == null || heightPx == null || widthPx > maxWidth || heightPx > maxHeight
-            if (!needsCap) {
+            if (!needsCap && !isOffline) {
                 return chain.proceed(chain.request)
+            }
+
+            val reqBuilder = chain.request.newBuilder()
+            if (needsCap) {
+                reqBuilder.precision(Precision.INEXACT)
+            }
+            if (isOffline && chain.request.data is String) {
+                reqBuilder.networkCachePolicy(coil.request.CachePolicy.DISABLED)
+            }
+            val optimizedRequest = reqBuilder.build()
+
+            if (!needsCap) {
+                return chain.proceed(optimizedRequest)
             }
 
             val cappedWidth = Dimension.Pixels(minOf(widthPx ?: maxWidth, maxWidth))
             val cappedHeight = Dimension.Pixels(minOf(heightPx ?: maxHeight, maxHeight))
-            val optimizedRequest = chain.request.newBuilder()
-                .precision(Precision.INEXACT)
-                .build()
-
             return chain.withSize(Size(cappedWidth, cappedHeight)).proceed(optimizedRequest)
         }
     }

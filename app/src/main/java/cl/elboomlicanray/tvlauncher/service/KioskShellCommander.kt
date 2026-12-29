@@ -59,8 +59,12 @@ object KioskShellCommander {
         val message: String
     )
 
-    private val handlerThread = HandlerThread("KioskShellWorker").apply { start() }
-    private val handler = Handler(handlerThread.looper)
+    private val handlerThread: HandlerThread by lazy {
+        HandlerThread("KioskShellWorker").apply { start() }
+    }
+    private val handler: Handler by lazy {
+        Handler(handlerThread.looper)
+    }
 
     @Volatile
     private var cachedDadb: Dadb? = null
@@ -78,6 +82,27 @@ object KioskShellCommander {
     fun isInjectionAvailable(): Boolean = activeMethod != InjectionMethod.NONE
 
     fun getActiveMethod(): InjectionMethod = activeMethod
+
+    fun isTclTvManufacturer(): Boolean {
+        return try {
+            android.os.Build.MANUFACTURER.orEmpty().contains("tcl", ignoreCase = true) ||
+                android.os.Build.BRAND.orEmpty().contains("tcl", ignoreCase = true)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * Resuelve qué código KeyEvent físico debe inyectarse para Arriba/Abajo en Zapping según
+     * la estrategia elegida para este modelo de TV (ej. HARDWARE_CHANNEL vs PAGE_UP_DOWN en TCL).
+     */
+    fun resolveChannelTargetKeyCode(strategy: String, isUp: Boolean): Int? {
+        return when (strategy.uppercase()) {
+            "HARDWARE_CHANNEL" -> if (isUp) android.view.KeyEvent.KEYCODE_CHANNEL_UP else android.view.KeyEvent.KEYCODE_CHANNEL_DOWN
+            "PAGE_UP_DOWN" -> if (isUp) android.view.KeyEvent.KEYCODE_PAGE_UP else android.view.KeyEvent.KEYCODE_PAGE_DOWN
+            else -> null
+        }
+    }
 
     /**
      * Obtiene la IPv4 local activa del televisor (Wi-Fi o Ethernet) para conexión ADB alternativa
@@ -426,8 +451,32 @@ object KioskShellCommander {
         }
     }
 
+    fun testChannelSwitch(context: Context, strategy: String, onResult: (Boolean, String) -> Unit) {
+        val keyCode = resolveChannelTargetKeyCode(strategy, isUp = true)
+        if (keyCode == null) {
+            onResult(true, "Modo $strategy no depende de ADB; funcionará al abrir Zapping.")
+            return
+        }
+        val appContext = context.applicationContext
+        handler.post {
+            val res = executeDirectSync(appContext, "input keyevent $keyCode", interactiveTimeout = true)
+            if (res.ok) {
+                onResult(true, "Señal keyCode=$keyCode enviada con éxito vía ${res.method.label}.")
+            } else {
+                onResult(
+                    false,
+                    if (isTclTvManufacturer()) {
+                        "TCL bloqueó ADB en puerto 5555. Enciende Depuración USB/Red, usa 'adb tcpip 5555' o cambia a 'Gesto Vertical (Sin ADB)' / 'Arriba/Abajo Nativo'."
+                    } else {
+                        "ADB/Shell no conectado. Activa Depuración USB/Red o usa modo sin ADB."
+                    }
+                )
+            }
+        }
+    }
+
     /**
-     * Inyecta una tecla física (`KEYCODE_CHANNEL_UP`, etc.) utilizando el canal privilegiado activo.
+     * Inyecta una tecla física (`KEYCODE_CHANNEL_UP`, `KEYCODE_PAGE_UP`, etc.) utilizando el canal privilegiado activo.
      */
     fun sendKeyEvent(context: Context, keyCode: Int) {
         val appContext = context.applicationContext

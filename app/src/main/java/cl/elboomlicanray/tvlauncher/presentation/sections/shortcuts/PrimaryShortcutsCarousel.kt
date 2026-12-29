@@ -21,12 +21,23 @@ import cl.elboomlicanray.tvlauncher.presentation.components.cards.PrimaryShortcu
 @Composable
 fun PrimaryShortcutsCarousel(
     selectedLanguage: String = "ES",
+    isPairedSession: Boolean = true,
     initialFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
     onShortcutClick: (QuickAccessItem) -> Unit
 ) {
-    val shortcuts = remember(selectedLanguage) {
-        QuickAccessConfig.getShortcuts(selectedLanguage)
+    val shortcuts = remember(selectedLanguage, isPairedSession) {
+        QuickAccessConfig.getShortcuts(selectedLanguage).map { item ->
+            if (!isPairedSession && item.actionType == cl.elboomlicanray.tvlauncher.config.QuickAccessAction.OPEN_STAY_MODAL) {
+                item.copy(
+                    title = "Vincular QR",
+                    subtitle = "Asignar cabaña con código",
+                    iconKey = "external"
+                )
+            } else {
+                item
+            }
+        }
     }
 
     Row(

@@ -47,12 +47,14 @@ import cl.elboomlicanray.tvlauncher.config.QuickAccessAction
 import cl.elboomlicanray.tvlauncher.config.QuickAccessItem
 import cl.elboomlicanray.tvlauncher.data.helper.KioskPermissionHelper
 import cl.elboomlicanray.tvlauncher.domain.model.TvConnectionState
+import cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode
 import cl.elboomlicanray.tvlauncher.presentation.components.AmbientScreensaver
 import cl.elboomlicanray.tvlauncher.presentation.components.feedback.CheckoutAlertBanner
 import cl.elboomlicanray.tvlauncher.presentation.modals.apps.StreamingAppsDialog
 import cl.elboomlicanray.tvlauncher.presentation.modals.info.*
 import cl.elboomlicanray.tvlauncher.presentation.modals.kiosk.ZappingKioskSetupDialog
 import cl.elboomlicanray.tvlauncher.presentation.modals.services.*
+import cl.elboomlicanray.tvlauncher.presentation.modals.setup.ConnectionStatusDialog
 import cl.elboomlicanray.tvlauncher.presentation.modals.setup.HdmiSourcesDialog
 import cl.elboomlicanray.tvlauncher.presentation.modals.setup.InitialSetupDialog
 import cl.elboomlicanray.tvlauncher.presentation.modals.setup.RemoteBatteryDialog
@@ -113,31 +115,36 @@ fun HomeScreen(
         }
     }
 
-    // Estado del sistema de auto-actualización OTA
+    // Estado del sistema de auto-actualización OTA con cooldown para evitar disparos simultáneos o sin red
     var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
     var updateProgress by remember { mutableStateOf<Float?>(null) }
+    var lastOtaCheckElapsedMs by remember { mutableLongStateOf(0L) }
     val coroutineScope = rememberCoroutineScope()
 
-    // Verificación reforzada y continua de actualizaciones OTA
     val performUpdateCheck: suspend () -> Unit = remember(context) {
         {
-            try {
-                val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-                val currentCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                    pInfo.longVersionCode
-                } else {
-                    @Suppress("DEPRECATION")
-                    pInfo.versionCode.toLong()
-                }
-                val update = OtaUpdateManager.checkUpdate(context, currentCode)
-                if (update != null) {
-                    val shownCode = availableUpdate?.versionCode ?: 0
-                    if (update.versionCode > shownCode || availableUpdate == null) {
-                        availableUpdate = update
-                        updateProgress = null
+            val netOk = uiState.networkStatus.isConnected
+            val elapsed = android.os.SystemClock.elapsedRealtime()
+            if (netOk && (elapsed - lastOtaCheckElapsedMs >= 15_000L || lastOtaCheckElapsedMs == 0L)) {
+                lastOtaCheckElapsedMs = elapsed
+                try {
+                    val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+                    val currentCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                        pInfo.longVersionCode
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pInfo.versionCode.toLong()
                     }
-                }
-            } catch (_: Exception) {}
+                    val update = OtaUpdateManager.checkUpdate(context, currentCode)
+                    if (update != null) {
+                        val shownCode = availableUpdate?.versionCode ?: 0
+                        if (update.versionCode > shownCode || availableUpdate == null) {
+                            availableUpdate = update
+                            updateProgress = null
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
         }
     }
 
@@ -208,6 +215,22 @@ fun HomeScreen(
         }
     }
 
+    // Retorno universal a pantalla de inicio al pulsar HOME dentro de cualquier sección o modal
+    LaunchedEffect(Unit) {
+        MainActivityEvents.homeResetEvents.collect {
+            activeModal = "none"
+            viewModel.closeAdminDialog()
+            viewModel.dismissWifiDialog()
+            viewModel.dismissGuideDialog()
+            viewModel.closeConnectionStatusDialog()
+            viewModel.closeInitialSetupDialog()
+            viewModel.dismissScreensaver()
+            try {
+                initialFocusRequester.requestFocus()
+            } catch (_: Exception) {}
+        }
+    }
+
     // Reseteo del salvapantallas ante cualquier interacción
     LaunchedEffect(Unit) {
         MainActivityEvents.userInteractionEvents.collect {
@@ -273,6 +296,7 @@ fun HomeScreen(
                     )
             ) {
                 // BARRA SUPERIOR FIJA: ESTADO, CONEXIÓN Y MARCA HOSPITALARIA
+                val isPaired = uiState.sessionMode == TvSessionMode.PAIRED
                 LauncherTopHeader(
                     currentTime = uiState.currentTimeString,
                     currentDate = uiState.currentDateString.ifEmpty { "Mar 6 May" },
@@ -281,6 +305,8 @@ fun HomeScreen(
                     weatherConditionIcon = uiState.weather.conditionIcon,
                     weatherDescription = uiState.weather.conditionDescription,
                     connectionState = uiState.connectionStatus.state,
+                    networkStatus = uiState.networkStatus,
+                    isPairedSession = isPaired,
                     unitName = uiState.configuredUnit.name,
                     connectedInputs = uiState.connectedInputs,
                     remoteBattery = uiState.remoteBattery,
@@ -288,21 +314,23 @@ fun HomeScreen(
                     onBatteryClick = { activeModal = "battery" },
                     onWeatherClick = { activeModal = "weather" },
                     onLanguageClick = { activeModal = "language" },
+                    onConnectionIndicatorClick = { viewModel.openConnectionStatusDialog() },
                     onOwnerOverrideRequested = { viewModel.unpairAndStartPairing() },
                     onAdminRequested = { viewModel.openAdminDialog() }
                 )
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // CONTENEDOR VERTICAL NAVEGABLE POR D-PAD
-            TvLazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 6.dp, bottom = TvDimens.SafeMarginBottom),
+            // CONTENEDOR VERTICAL PRINCIPAL (Column ligero sin medición lazy)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = 6.dp, bottom = TvDimens.SafeMarginBottom),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
 
-            // ITEM 1: ALERTA DE SALIDA (CHECKOUT DAY - Solo visible desde las 08:30 hasta las 11:00 AM)
-            if (uiState.guestStay.isCheckoutDay) {
+            // ITEM 1: ALERTA DE SALIDA (CHECKOUT DAY - Solo visible si está emparejado y entre 08:30 y 11:00 AM)
+            if (isPaired && uiState.guestStay.isCheckoutDay) {
                 val cal = java.util.Calendar.getInstance()
                 val currentHour = cal.get(java.util.Calendar.HOUR_OF_DAY)
                 val currentMin = cal.get(java.util.Calendar.MINUTE)
@@ -316,77 +344,85 @@ fun HomeScreen(
                         uiState.guestStay.checkoutAlert ?: "☀️ Hoy es tu día de salida · Horario oficial de entrega: 11:00 hrs"
                     }
 
-                    item {
-                        CheckoutAlertBanner(
-                            alert = alertText,
-                            balance = uiState.guestStay.balanceMessage,
-                            isPaid = uiState.guestStay.isPaid
-                        )
-                    }
+                    CheckoutAlertBanner(
+                        alert = alertText,
+                        balance = uiState.guestStay.balanceMessage,
+                        isPaid = uiState.guestStay.isPaid
+                    )
                 }
             }
 
             // ITEM 2: HERO CENTRAL (BIENVENIDA 42% + TV PERSISTENTE 58% 16:9)
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(TvDimens.HeroRowHeight + 12.dp)
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(TvDimens.HeroRowSpacing),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val realCabinPhoto = uiState.currentCabinDetails?.images?.firstOrNull { 
-                        !it.contains("KvkXjb86") && !it.endsWith("/1.jpg") 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(TvDimens.HeroRowHeight + 12.dp)
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(TvDimens.HeroRowSpacing),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val realCabinPhoto = if (isPaired) {
+                    uiState.currentCabinDetails?.images?.firstOrNull {
+                        !it.contains("KvkXjb86") && !it.endsWith("/1.jpg")
                     } ?: uiState.currentCabinDetails?.images?.getOrNull(1)
                       ?: uiState.propertyInfo.heroBgImage.ifBlank { null }
+                } else null
 
-                    WelcomeHeroPanel(
-                        unitName = uiState.configuredUnit.name,
-                        guestStay = uiState.guestStay,
-                        cabinImageUrl = realCabinPhoto,
-                        selectedLanguage = currentLanguage,
-                        modifier = Modifier
-                            .weight(0.42f)
-                            .fillMaxHeight(),
-                        onPayBalance = {
-                            activeModal = "payment"
-                        },
-                        onDismissCleaningOrWelcomeGuest = {
-                            viewModel.activateGuestModeOrMarkClean()
-                        }
-                    )
+                WelcomeHeroPanel(
+                    unitName = uiState.configuredUnit.name,
+                    guestStay = uiState.guestStay,
+                    cabinImageUrl = realCabinPhoto,
+                    selectedLanguage = currentLanguage,
+                    isPairedSession = isPaired,
+                    modifier = Modifier
+                        .weight(0.42f)
+                        .fillMaxHeight(),
+                    onPayBalance = {
+                        if (isPaired) activeModal = "payment"
+                    },
+                    onDismissCleaningOrWelcomeGuest = {
+                        if (isPaired) viewModel.activateGuestModeOrMarkClean()
+                    },
+                    onOpenQrPairing = {
+                        viewModel.unpairAndStartPairing()
+                    }
+                )
 
-                    PersistentLiveTvFrame(
-                        onOpenFullscreen = onOpenZapping,
-                        isPlaybackActive = !uiState.isScreensaverActive,
-                        isModalOverlayOpen = activeModal != "none" || uiState.isAdminDialogOpen,
-                        selectedLanguage = currentLanguage,
-                        modifier = Modifier
-                            .weight(0.58f)
-                            .fillMaxHeight()
-                    )
-                }
+                PersistentLiveTvFrame(
+                    onOpenFullscreen = onOpenZapping,
+                    isPlaybackActive = !uiState.isScreensaverActive,
+                    isModalOverlayOpen = activeModal != "none" || uiState.isAdminDialogOpen || uiState.isConnectionStatusDialogOpen,
+                    isNetworkConnected = uiState.networkStatus.isConnected,
+                    selectedLanguage = currentLanguage,
+                    modifier = Modifier
+                        .weight(0.58f)
+                        .fillMaxHeight()
+                )
             }
 
             // ITEM 3: CARRUSEL DE ACCESOS DIRECTOS PRINCIPALES (5 CARDS EXACTAS)
-            item {
-                PrimaryShortcutsCarousel(
-                    selectedLanguage = currentLanguage,
-                    initialFocusRequester = initialFocusRequester,
-                    onShortcutClick = { shortcut ->
-                        if (activeModal == "none" && !uiState.isScreensaverActive) {
-                            when (shortcut.actionType) {
-                                QuickAccessAction.LAUNCH_LIVE_TV -> onOpenZapping()
-                                QuickAccessAction.OPEN_STREAMING_MODAL -> activeModal = "streaming"
-                                QuickAccessAction.OPEN_STAY_MODAL -> activeModal = "stay"
-                                QuickAccessAction.OPEN_TOURIST_GUIDE_MODAL -> activeModal = "tourist_guide"
-                                QuickAccessAction.OPEN_RULES_MODAL -> activeModal = "rules"
+            PrimaryShortcutsCarousel(
+                selectedLanguage = currentLanguage,
+                isPairedSession = isPaired,
+                initialFocusRequester = initialFocusRequester,
+                onShortcutClick = { shortcut ->
+                    if (activeModal == "none" && !uiState.isScreensaverActive) {
+                        when (shortcut.actionType) {
+                            QuickAccessAction.LAUNCH_LIVE_TV -> onOpenZapping()
+                            QuickAccessAction.OPEN_STREAMING_MODAL -> activeModal = "streaming"
+                            QuickAccessAction.OPEN_STAY_MODAL -> {
+                                if (isPaired) {
+                                    activeModal = "stay"
+                                } else {
+                                    viewModel.unpairAndStartPairing()
+                                }
                             }
+                            QuickAccessAction.OPEN_TOURIST_GUIDE_MODAL -> activeModal = "tourist_guide"
+                            QuickAccessAction.OPEN_RULES_MODAL -> activeModal = "rules"
                         }
                     }
-                )
-            }
+                }
+            )
         }
     }
 }
@@ -406,15 +442,22 @@ fun HomeScreen(
                 onLanguageSelected = { viewModel.setSelectedLanguage(it) },
                 onDismiss = { activeModal = "none" }
             )
-            "stay" -> MyStayDialog(
-                unit = uiState.configuredUnit,
-                stay = uiState.guestStay,
-                dynamicCabin = uiState.currentCabinDetails,
-                propertyInfo = uiState.propertyInfo,
-                selectedLanguage = currentLanguage,
-                onPayBalance = { activeModal = "payment" },
-                onDismiss = { activeModal = "none" }
-            )
+            "stay" -> if (uiState.sessionMode == TvSessionMode.PAIRED) {
+                MyStayDialog(
+                    unit = uiState.configuredUnit,
+                    stay = uiState.guestStay,
+                    dynamicCabin = uiState.currentCabinDetails,
+                    propertyInfo = uiState.propertyInfo,
+                    selectedLanguage = currentLanguage,
+                    onPayBalance = { activeModal = "payment" },
+                    onDismiss = { activeModal = "none" }
+                )
+            } else {
+                LaunchedEffect(Unit) {
+                    activeModal = "none"
+                    viewModel.unpairAndStartPairing()
+                }
+            }
             "weather" -> WeatherWeeklyForecastDialog(
                 weather = uiState.weather,
                 onDismiss = { activeModal = "none" }
@@ -499,11 +542,31 @@ fun HomeScreen(
             )
         }
 
+        // Diálogo de estado de red (Cable/Wi-Fi + servidor elboom.cl)
+        if (uiState.isConnectionStatusDialogOpen) {
+            ConnectionStatusDialog(
+                unit = uiState.configuredUnit,
+                connectionStatus = uiState.connectionStatus,
+                networkStatus = uiState.networkStatus,
+                isPairedSession = uiState.sessionMode == TvSessionMode.PAIRED,
+                stay = uiState.guestStay,
+                onReconfigurePin = {
+                    viewModel.closeConnectionStatusDialog()
+                    viewModel.unpairAndStartPairing()
+                },
+                onRefreshConnection = {
+                    viewModel.verifyConnectionAndRefresh()
+                },
+                onDismiss = { viewModel.closeConnectionStatusDialog() }
+            )
+        }
+
         // Menú de administrador protegido por PIN
         if (uiState.isAdminDialogOpen) {
             val allInstalled by viewModel.allInstalledApps.collectAsStateWithLifecycle()
             AdminSettingsDialog(
                 currentUnitId = uiState.configuredUnit.id,
+                isPairedSession = uiState.sessionMode == TvSessionMode.PAIRED,
                 availableApps = allInstalled,
                 onReorderApps = viewModel::reorderApps,
                 initiallySelectedApps = uiState.streamingApps.map { it.packageName }.toSet(),
@@ -513,6 +576,7 @@ fun HomeScreen(
                 onSaveUnit = { unitId -> viewModel.saveConfiguredUnit(unitId) },
                 onSaveApps = { selectedPkgs -> viewModel.saveSelectedApps(selectedPkgs) },
                 onOpenKioskSetup = { activeModal = "kiosk_setup" },
+                onOpenSystemSettings = { viewModel.openSystemSettings() },
                 isSmartDnsEnabled = uiState.isSmartDnsEnabled,
                 smartDnsIp = uiState.smartDnsIp,
                 onToggleSmartDns = { enabled -> viewModel.toggleSmartDns(enabled) },

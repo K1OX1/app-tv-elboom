@@ -77,6 +77,7 @@ class ZappingKioskAccessibilityService : AccessibilityService() {
         KioskState.isAccessibilityServiceConnected = true
         KioskState.isHomeGuardEnabled = HotelPreferencesHelper.isHomeGuardEnabledStatic(this)
         KioskState.isZappingRemapEnabled = HotelPreferencesHelper.isZappingRemapEnabledStatic(this)
+        KioskState.zappingStrategy = HotelPreferencesHelper.getZappingStrategyStatic(this)
         try {
             val info = AccessibilityServiceInfo().apply {
                 eventTypes = AccessibilityEvent.TYPES_ALL_MASK
@@ -150,8 +151,11 @@ class ZappingKioskAccessibilityService : AccessibilityService() {
             KioskState.isHomeGuardEnabled &&
             !KioskState.isAdminBypassActive()
         ) {
-            if (event.action == KeyEvent.ACTION_DOWN && !isOurApp) {
-                returnToLauncher(useGlobalHome = false)
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                cl.elboomlicanray.tvlauncher.presentation.home.MainActivityEvents.triggerReturnToHome()
+                if (!isOurApp) {
+                    returnToLauncher(useGlobalHome = false)
+                }
             }
             return true
         }
@@ -170,27 +174,30 @@ class ZappingKioskAccessibilityService : AccessibilityService() {
                 return false
             }
 
-            KeyEvent.KEYCODE_DPAD_UP -> {
-                if (KioskState.isZappingRemapEnabled && KioskShellCommander.isInjectionAvailable()) {
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                val isUp = event.keyCode == KeyEvent.KEYCODE_DPAD_UP
+                val strategy = KioskState.zappingStrategy
+                if (!KioskState.isZappingRemapEnabled || strategy == "PASSTHROUGH_DPAD") {
+                    return super.onKeyEvent(event)
+                }
+                if (strategy == "GESTURE_SWIPE") {
                     if (event.action == KeyEvent.ACTION_DOWN) {
                         val now = SystemClock.uptimeMillis()
-                        if (now - lastChannelSwitchTime >= CHANNEL_COOLDOWN_MS) {
+                        if (now - lastChannelSwitchTime >= 320L) {
                             lastChannelSwitchTime = now
-                            KioskShellCommander.sendKeyEvent(applicationContext, KeyEvent.KEYCODE_CHANNEL_UP)
+                            performChannelSwipeGesture(up = isUp)
                         }
                     }
                     return true
                 }
-                return super.onKeyEvent(event)
-            }
-
-            KeyEvent.KEYCODE_DPAD_DOWN -> {
-                if (KioskState.isZappingRemapEnabled && KioskShellCommander.isInjectionAvailable()) {
+                val targetKeyCode = KioskShellCommander.resolveChannelTargetKeyCode(strategy, isUp = isUp)
+                if (targetKeyCode != null && KioskShellCommander.isInjectionAvailable()) {
                     if (event.action == KeyEvent.ACTION_DOWN) {
                         val now = SystemClock.uptimeMillis()
                         if (now - lastChannelSwitchTime >= CHANNEL_COOLDOWN_MS) {
                             lastChannelSwitchTime = now
-                            KioskShellCommander.sendKeyEvent(applicationContext, KeyEvent.KEYCODE_CHANNEL_DOWN)
+                            KioskShellCommander.sendKeyEvent(applicationContext, targetKeyCode)
                         }
                     }
                     return true
@@ -221,8 +228,28 @@ class ZappingKioskAccessibilityService : AccessibilityService() {
         return super.onKeyEvent(event)
     }
 
+    private fun performChannelSwipeGesture(up: Boolean) {
+        try {
+            val dm = resources.displayMetrics
+            val x = dm.widthPixels * 0.5f
+            val startY = if (up) dm.heightPixels * 0.65f else dm.heightPixels * 0.35f
+            val endY = if (up) dm.heightPixels * 0.30f else dm.heightPixels * 0.70f
+            val path = android.graphics.Path().apply {
+                moveTo(x, startY)
+                lineTo(x, endY)
+            }
+            val gesture = android.accessibilityservice.GestureDescription.Builder()
+                .addStroke(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0L, 140L))
+                .build()
+            dispatchGesture(gesture, null, null)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error ejecutando gesto de canal: ${t.message}")
+        }
+    }
+
     private fun returnToLauncher(useGlobalHome: Boolean) {
         KioskState.isZappingForeground = false
+        cl.elboomlicanray.tvlauncher.presentation.home.MainActivityEvents.triggerReturnToHome()
 
         if (useGlobalHome) {
             try {

@@ -1,6 +1,7 @@
 package cl.elboomlicanray.tvlauncher
 
 import android.content.ComponentCallbacks2
+import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -51,6 +52,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val hasHomeCategory = intent.hasCategory(Intent.CATEGORY_HOME)
+        if (hasHomeCategory || intent.action == Intent.ACTION_MAIN) {
+            MainActivityEvents.triggerReturnToHome()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         val homeGuard = cl.elboomlicanray.tvlauncher.data.helper.HotelPreferencesHelper.isHomeGuardEnabledStatic(this)
@@ -58,6 +68,8 @@ class MainActivity : ComponentActivity() {
         cl.elboomlicanray.tvlauncher.service.KioskState.isZappingForeground = false
         cl.elboomlicanray.tvlauncher.service.KioskState.isHomeGuardEnabled = homeGuard
         cl.elboomlicanray.tvlauncher.service.KioskState.isZappingRemapEnabled = zappingRemap
+        cl.elboomlicanray.tvlauncher.service.KioskState.zappingStrategy =
+            cl.elboomlicanray.tvlauncher.data.helper.HotelPreferencesHelper.getZappingStrategyStatic(this)
 
         if (homeGuard || zappingRemap) {
             val appCtx = applicationContext
@@ -93,6 +105,11 @@ class MainActivity : ComponentActivity() {
 
         if (event.action == KeyEvent.ACTION_DOWN) {
             MainActivityEvents.notifyUserInteraction()
+
+            if (event.keyCode == KeyEvent.KEYCODE_HOME) {
+                MainActivityEvents.triggerReturnToHome()
+                return true
+            }
 
             // Abrir menú de configuración con tecla MENU o SETTINGS del control remoto
             if (event.keyCode == KeyEvent.KEYCODE_MENU || event.keyCode == KeyEvent.KEYCODE_SETTINGS) {

@@ -89,12 +89,20 @@ class HomeViewModel @Inject constructor(
     @Volatile
     private var consecutiveSyncFailures: Int = 0
 
+    private fun resolveSessionMode(): cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode {
+        return HotelPreferencesHelper.resolveTvSessionMode(
+            isUnitConfigured = preferencesHelper.isUnitConfigured(),
+            hasValidCookie = persistentCookieJar.hasValidSessionCookie(),
+            isStandaloneMode = preferencesHelper.isStandaloneModeEnabled()
+        )
+    }
+
     private fun hasValidLocalSession(): Boolean {
-        return preferencesHelper.isUnitConfigured() && persistentCookieJar.hasValidSessionCookie()
+        return resolveSessionMode() == cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode.PAIRED
     }
 
     private fun canEnterLauncher(): Boolean {
-        return hasValidLocalSession() || preferencesHelper.isStandaloneModeEnabled()
+        return resolveSessionMode() != cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode.UNPAIRED
     }
 
     init {
@@ -109,7 +117,13 @@ class HomeViewModel @Inject constructor(
     }
 
     private fun loadInitialData() {
-        val configuredUnit = preferencesHelper.getConfiguredUnit()
+        val mode = resolveSessionMode()
+        val configuredUnit = if (mode == cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode.PAIRED) {
+            preferencesHelper.getConfiguredUnitOrNull() ?: cl.elboomlicanray.tvlauncher.domain.model.UNLINKED_BRAND_UNIT
+        } else {
+            cl.elboomlicanray.tvlauncher.domain.model.UNLINKED_BRAND_UNIT
+        }
+        val initialNetwork = NetworkMonitor.readCurrentStatus(context)
         val savedLang = preferencesHelper.getSelectedLanguage()
         val now = Date()
         val dateFmt = getDateFormatForLanguage(savedLang)
@@ -119,8 +133,10 @@ class HomeViewModel @Inject constructor(
 
         _uiState.update {
             it.copy(
+                sessionMode = mode,
                 configuredUnit = configuredUnit,
                 selectedLanguage = savedLang,
+                networkStatus = initialNetwork,
                 currentTimeString = timeFormat.format(now),
                 currentDateString = dateFmt.format(now).replaceFirstChar { c -> c.uppercase() },
                 isSmartDnsEnabled = isDnsActive,
@@ -129,12 +145,12 @@ class HomeViewModel @Inject constructor(
         }
 
         viewModelScope.launch(Dispatchers.IO) {
-            val installed = appLauncherHelper.getInstalledTvApps()
+            val selectedPkgs = preferencesHelper.getSelectedAppPackages()
+            val installed = appLauncherHelper.getInstalledTvApps(selectedPkgs)
             val customOrder = preferencesHelper.getCustomAppOrder()
             val orderedInstalled = applyCustomAppOrder(installed, customOrder)
             _allInstalledApps.value = orderedInstalled
 
-            val selectedPkgs = preferencesHelper.getSelectedAppPackages()
             val appsToShow = if (selectedPkgs.isNotEmpty()) {
                 val filtered = orderedInstalled.filter { selectedPkgs.contains(it.packageName) }
                 if (filtered.isNotEmpty()) filtered else orderedInstalled
@@ -160,12 +176,27 @@ class HomeViewModel @Inject constructor(
 
         viewModelScope.launch {
             NetworkMonitor.observeNetwork(context).collect { netStatus ->
-                val wasOffline = _uiState.value.connectionStatus.state == TvConnectionState.NO_INTERNET
+                val prevNet = _uiState.value.networkStatus
+                val wasOffline = !prevNet.isConnected || _uiState.value.connectionStatus.state == TvConnectionState.NO_INTERNET
+                val becameValidated = netStatus.hasValidatedInternet && !prevNet.hasValidatedInternet
                 _uiState.update { it.copy(networkStatus = netStatus) }
-                if (netStatus.isConnected && (wasOffline || consecutiveSyncFailures > 0) && !_uiState.value.isPairingScreenVisible && canEnterLauncher()) {
+                if (netStatus.isConnected && (wasOffline || becameValidated || consecutiveSyncFailures > 0) && !_uiState.value.isPairingScreenVisible && canEnterLauncher()) {
                     consecutiveSyncFailures = 0
                     hotelTvRepository.evictStaleConnections()
-                    refreshHotelAndWeatherData()
+                    refreshHotelAndWeatherData(periodic = false)
+                } else if (!netStatus.isConnected) {
+                    reconnectRetryJob?.cancel()
+                    if (_uiState.value.connectionStatus.state != TvConnectionState.AUTH_ERROR && !_uiState.value.isPairingScreenVisible) {
+                        _uiState.update {
+                            it.copy(
+                                connectionStatus = it.connectionStatus.copy(
+                                    state = TvConnectionState.NO_INTERNET,
+                                    message = "Sin Internet",
+                                    detail = "Sin conexión de red · Trabajando con caché local"
+                                )
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -182,13 +213,16 @@ class HomeViewModel @Inject constructor(
             }
         }
 
-        if (!canEnterLauncher()) {
+        if (mode == cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode.UNPAIRED) {
             _uiState.update {
                 it.copy(
+                    sessionMode = mode,
+                    configuredUnit = configuredUnit,
+                    currentCabinDetails = null,
                     isPairingScreenVisible = true,
                     connectionStatus = ConnectionStatusInfo(
                         state = TvConnectionState.UNCONFIGURED,
-                        unitId = configuredUnit.id,
+                        unitId = 0,
                         unitName = configuredUnit.name,
                         message = "Sin Vincular",
                         detail = "Escanea el código QR o entra sin vincular para usar el TV"
@@ -197,25 +231,40 @@ class HomeViewModel @Inject constructor(
             }
         } else {
             // Hidratación instantánea desde caché cifrada / disco local (0ms, funciona aunque la TV parta sin red)
-            hydrateUiFromLocalSnapshots(configuredUnit)
+            hydrateUiFromLocalSnapshots(configuredUnit, mode)
             refreshHotelAndWeatherData()
         }
     }
 
-    private fun hydrateUiFromLocalSnapshots(unit: cl.elboomlicanray.tvlauncher.domain.model.AccommodationUnit) {
+    private fun hydrateUiFromLocalSnapshots(
+        unit: cl.elboomlicanray.tvlauncher.domain.model.AccommodationUnit,
+        mode: cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
-            val cachedStay = if (hasValidLocalSession()) hotelTvRepository.loadCachedStaySnapshot() else null
+            val isPaired = mode == cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode.PAIRED && unit.id > 0
+            val cachedStay = if (isPaired) hotelTvRepository.loadCachedStaySnapshot() else null
             val cachedCabins = hotelTvRepository.loadCachedAccommodations()
-            val cachedCabin = cachedCabins?.firstOrNull { it.id == unit.id }
+            val cachedCabin = if (isPaired) cachedCabins?.firstOrNull { it.id == unit.id } else null
             val cachedGuide = hotelTvRepository.loadCachedTouristGuide()
             val cachedProp = hotelTvRepository.loadCachedProperty()
             val cachedWeather = hotelTvRepository.loadCachedWeather()
 
             _uiState.update { state ->
+                val cleanGuest = if (isPaired) {
+                    cachedStay?.let { sanitizeStayIfUnoccupied(it, unit.id) } ?: state.guestStay
+                } else {
+                    cl.elboomlicanray.tvlauncher.domain.model.GuestStayInfo(
+                        isOccupied = false,
+                        title = "Alojamientos El Boom",
+                        guestFirstName = "Bienvenido"
+                    )
+                }
                 state.copy(
-                    guestStay = cachedStay?.let { sanitizeStayIfUnoccupied(it, unit.id) } ?: state.guestStay,
+                    sessionMode = mode,
+                    configuredUnit = unit,
+                    guestStay = cleanGuest,
                     allCabins = cachedCabins ?: state.allCabins,
-                    currentCabinDetails = cachedCabin ?: state.currentCabinDetails,
+                    currentCabinDetails = if (isPaired) (cachedCabin ?: state.currentCabinDetails) else null,
                     touristAttractions = cachedGuide ?: state.touristAttractions,
                     propertyInfo = cachedProp ?: state.propertyInfo,
                     weather = cachedWeather ?: state.weather,
@@ -224,8 +273,8 @@ class HomeViewModel @Inject constructor(
                             state = TvConnectionState.CONNECTED,
                             unitId = unit.id,
                             unitName = unit.name,
-                            message = if (hasValidLocalSession()) "elboom.cl" else "Modo Local",
-                            detail = "${unit.name} · Caché local verificada",
+                            message = if (isPaired) "elboom.cl" else "Modo Público",
+                            detail = if (isPaired) "${unit.name} · Caché local verificada" else "Televisor sin cabaña vinculada",
                             httpCode = 200,
                             lastVerifiedTimestamp = System.currentTimeMillis()
                         )
@@ -233,7 +282,7 @@ class HomeViewModel @Inject constructor(
                 )
             }
 
-            if (cachedCabin != null) {
+            if (isPaired && cachedCabin != null && NetworkMonitor.readCurrentStatus(context).isConnected) {
                 val ytUrl = cachedCabin.videoUrl.takeIf { it.isNotBlank() }
                     ?: cachedCabin.youtubeVideoId.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/watch?v=$it" }
                 cl.elboomlicanray.tvlauncher.presentation.modals.stay.CabinMediaPrefetcher.prefetchCabinToDisk(
@@ -267,13 +316,17 @@ class HomeViewModel @Inject constructor(
 
     fun saveSelectedApps(selectedPackages: Set<String>) {
         preferencesHelper.setSelectedAppPackages(selectedPackages)
-        val allApps = _allInstalledApps.value
-        val appsToShow = if (selectedPackages.isNotEmpty()) {
-            allApps.filter { selectedPackages.contains(it.packageName) }
-        } else {
-            allApps
+        viewModelScope.launch(Dispatchers.IO) {
+            val refreshed = appLauncherHelper.getInstalledTvApps(selectedPackages)
+            val ordered = applyCustomAppOrder(refreshed, preferencesHelper.getCustomAppOrder())
+            _allInstalledApps.value = ordered
+            val appsToShow = if (selectedPackages.isNotEmpty()) {
+                ordered.filter { selectedPackages.contains(it.packageName) }
+            } else {
+                ordered
+            }
+            _uiState.update { it.copy(streamingApps = appsToShow) }
         }
-        _uiState.update { it.copy(streamingApps = appsToShow) }
     }
 
     fun reorderApps(newOrder: List<AppItem>) {
@@ -325,16 +378,25 @@ class HomeViewModel @Inject constructor(
 
     fun refreshHotelAndWeatherData(periodic: Boolean = false) {
         refreshJob?.cancel()
-        val unit = preferencesHelper.getConfiguredUnit()
+        val mode = resolveSessionMode()
+        val isPairedSession = mode == cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode.PAIRED
+        val unit = if (isPairedSession) {
+            preferencesHelper.getConfiguredUnitOrNull() ?: cl.elboomlicanray.tvlauncher.domain.model.UNLINKED_BRAND_UNIT
+        } else {
+            cl.elboomlicanray.tvlauncher.domain.model.UNLINKED_BRAND_UNIT
+        }
 
-        if (!canEnterLauncher()) {
+        if (mode == cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode.UNPAIRED) {
             reconnectRetryJob?.cancel()
             _uiState.update {
                 it.copy(
+                    sessionMode = mode,
+                    configuredUnit = unit,
+                    currentCabinDetails = null,
                     isPairingScreenVisible = true,
                     connectionStatus = ConnectionStatusInfo(
                         state = TvConnectionState.UNCONFIGURED,
-                        unitId = unit.id,
+                        unitId = 0,
                         unitName = unit.name,
                         message = "Sin Vincular",
                         detail = "Escanea el código QR o entra sin vincular."
@@ -344,7 +406,29 @@ class HomeViewModel @Inject constructor(
             return
         }
 
-        val isPairedSession = hasValidLocalSession()
+        val netStatus = NetworkMonitor.readCurrentStatus(context)
+        val hasNetwork = netStatus.isConnected
+
+        if (!hasNetwork) {
+            reconnectRetryJob?.cancel()
+            _uiState.update { state ->
+                state.copy(
+                    sessionMode = mode,
+                    configuredUnit = unit,
+                    networkStatus = netStatus,
+                    connectionStatus = ConnectionStatusInfo(
+                        state = TvConnectionState.NO_INTERNET,
+                        unitId = unit.id,
+                        unitName = unit.name,
+                        message = "Sin Internet",
+                        detail = "Trabajando sin conexión con caché local",
+                        httpCode = 0,
+                        lastVerifiedTimestamp = state.connectionStatus.lastVerifiedTimestamp
+                    )
+                )
+            }
+            return
+        }
 
         refreshJob = viewModelScope.launch {
             coroutineScope {
@@ -353,10 +437,10 @@ class HomeViewModel @Inject constructor(
                 val shouldFetchCatalog = !periodic || now >= nextCatalogRefresh
 
                 val stayDeferred = if (isPairedSession) async { hotelTvRepository.fetchHotelStayData() } else null
-                val weatherDeferred = if (shouldFetchWeather) async { hotelTvRepository.fetchLicanRayWeather() } else null
-                val accommodationsDeferred = if (shouldFetchCatalog) async { hotelTvRepository.fetchDynamicAccommodations() } else null
-                val guideDeferred = if (shouldFetchCatalog) async { hotelTvRepository.fetchDynamicTouristGuide() } else null
-                val propertyDeferred = if (shouldFetchCatalog) async { hotelTvRepository.fetchDynamicProperty() } else null
+                val weatherDeferred = if (shouldFetchWeather) async { hotelTvRepository.fetchLicanRayWeather(allowNetwork = hasNetwork) } else null
+                val accommodationsDeferred = if (shouldFetchCatalog) async { hotelTvRepository.fetchDynamicAccommodations(allowNetwork = hasNetwork) } else null
+                val guideDeferred = if (shouldFetchCatalog) async { hotelTvRepository.fetchDynamicTouristGuide(allowNetwork = hasNetwork) } else null
+                val propertyDeferred = if (shouldFetchCatalog) async { hotelTvRepository.fetchDynamicProperty(allowNetwork = hasNetwork) } else null
 
                 if (stayDeferred != null) {
                     val stayResult = stayDeferred.await()
@@ -364,10 +448,11 @@ class HomeViewModel @Inject constructor(
                         onSuccess = { stayInfo ->
                             consecutiveSyncFailures = 0
                             reconnectRetryJob?.cancel()
-                            val activeUnit = preferencesHelper.getConfiguredUnit()
+                            val activeUnit = preferencesHelper.getConfiguredUnitOrNull() ?: unit
                             val sanitizedStay = sanitizeStayIfUnoccupied(stayInfo, activeUnit.id)
                             _uiState.update {
                                 it.copy(
+                                    sessionMode = cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode.PAIRED,
                                     configuredUnit = activeUnit,
                                     guestStay = sanitizedStay,
                                     connectionStatus = ConnectionStatusInfo(
@@ -423,9 +508,9 @@ class HomeViewModel @Inject constructor(
                         val updatedConn = if (!isPairedSession) {
                             ConnectionStatusInfo(
                                 state = TvConnectionState.CONNECTED,
-                                unitId = unit.id,
+                                unitId = 0,
                                 unitName = unit.name,
-                                message = "Modo Local · Conectado",
+                                message = "Modo Público · Conectado",
                                 detail = "Catálogo público y clima al día (sin código de cabaña)",
                                 httpCode = 200,
                                 lastVerifiedTimestamp = System.currentTimeMillis()
@@ -437,14 +522,14 @@ class HomeViewModel @Inject constructor(
 
                 val accommodationsResult = accommodationsDeferred?.await()
                 accommodationsResult?.onSuccess { cabins ->
-                    val currentCabin = cabins.firstOrNull { it.id == unit.id }
+                    val currentCabin = if (isPairedSession && unit.id > 0) cabins.firstOrNull { it.id == unit.id } else null
                     _uiState.update {
                         it.copy(
                             allCabins = cabins,
                             currentCabinDetails = currentCabin
                         )
                     }
-                    if (currentCabin != null) {
+                    if (isPairedSession && currentCabin != null) {
                         val ytUrl = currentCabin.videoUrl.takeIf { it.isNotBlank() }
                             ?: currentCabin.youtubeVideoId.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/watch?v=$it" }
                         viewModelScope.launch(Dispatchers.IO) {
@@ -592,8 +677,16 @@ class HomeViewModel @Inject constructor(
     }
 
     fun saveConfiguredUnit(unitId: Int) {
+        if (resolveSessionMode() != cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode.PAIRED) {
+            android.widget.Toast.makeText(
+                context,
+                "Para asignar cabaña debes vincular este televisor con código QR.",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+            return
+        }
         preferencesHelper.setConfiguredUnitId(unitId)
-        val unit = preferencesHelper.getConfiguredUnit()
+        val unit = preferencesHelper.getConfiguredUnitOrNull() ?: return
         val currentCabin = _uiState.value.allCabins.firstOrNull { it.id == unit.id }
         _uiState.update {
             it.copy(
@@ -601,7 +694,7 @@ class HomeViewModel @Inject constructor(
                 currentCabinDetails = currentCabin ?: it.currentCabinDetails
             )
         }
-        if (currentCabin != null) {
+        if (currentCabin != null && NetworkMonitor.readCurrentStatus(context).isConnected) {
             val ytUrl = currentCabin.videoUrl.takeIf { it.isNotBlank() }
                 ?: currentCabin.youtubeVideoId.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/watch?v=$it" }
             viewModelScope.launch(Dispatchers.IO) {
@@ -661,10 +754,11 @@ class HomeViewModel @Inject constructor(
     private var cleaningRequest: Job? = null
 
     fun activateGuestModeOrMarkClean() {
+        if (resolveSessionMode() != cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode.PAIRED) return
         if (cleaningRequest?.isActive == true) return
         val state = _uiState.value
         val task = state.guestStay.cleaningInfo.readyToken
-        if (task.isBlank()) return
+        if (task.isBlank() || state.configuredUnit.id <= 0) return
         cleaningRequest = viewModelScope.launch {
             val result = hotelTvRepository.markCleaningReady(state.configuredUnit.id, task)
             result.onSuccess { ok ->
@@ -683,12 +777,14 @@ class HomeViewModel @Inject constructor(
     }
 
     fun isUnitForceClean(): Boolean {
-        val unit = preferencesHelper.getConfiguredUnit()
+        if (resolveSessionMode() != cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode.PAIRED) return false
+        val unit = preferencesHelper.getConfiguredUnitOrNull() ?: return false
         return preferencesHelper.isUnitForceClean(unit.id)
     }
 
     fun toggleUnitForceClean() {
-        val unit = preferencesHelper.getConfiguredUnit()
+        if (resolveSessionMode() != cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode.PAIRED) return
+        val unit = preferencesHelper.getConfiguredUnitOrNull() ?: return
         val current = preferencesHelper.isUnitForceClean(unit.id)
         preferencesHelper.setUnitForceClean(unit.id, !current)
         refreshHotelAndWeatherData()
@@ -728,6 +824,12 @@ class HomeViewModel @Inject constructor(
 
     fun openTvNetworkSettings() {
         smartDnsManager.openNetworkSettings(context)
+    }
+
+    fun openSystemSettings() {
+        if (!appLauncherHelper.openSystemSettings(context)) {
+            openTvNetworkSettings()
+        }
     }
 
     suspend fun sendAttractionToGuestWhatsApp(
@@ -838,11 +940,13 @@ class HomeViewModel @Inject constructor(
     fun onPairingSuccess(unitId: Int) {
         preferencesHelper.setStandaloneModeEnabled(false)
         preferencesHelper.setConfiguredUnitId(unitId)
-        val unit = preferencesHelper.getConfiguredUnit()
+        val unit = preferencesHelper.getConfiguredUnitOrNull()
+            ?: cl.elboomlicanray.tvlauncher.domain.model.UNLINKED_BRAND_UNIT
         consecutiveSyncFailures = 0
         wakeGraceUntilMs = System.currentTimeMillis() + 15_000L
         _uiState.update {
             it.copy(
+                sessionMode = cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode.PAIRED,
                 configuredUnit = unit,
                 isPairingScreenVisible = false,
                 isInitialSetupDialogOpen = false,
@@ -861,50 +965,62 @@ class HomeViewModel @Inject constructor(
     }
 
     /**
-     * Permite ingresar y usar la app (TV en vivo, apps, Wi-Fi, guía, fotos, HDMI)
-     * incluso si el televisor aún no está vinculado con código QR o si no hay conexión con elboom.cl.
-     * Por seguridad, nunca muestra datos privados de reservas hasta emparejarse con el servidor.
+     * Modo Público / Sin Vincular (Zero-Leak):
+     * Borra cualquier sesión o cabaña residual para impedir filtrar reservas o botones de aseo
+     * de Cabaña 1 cuando el televisor entra sin código QR.
      */
     fun enterStandaloneMode() {
+        reconnectRetryJob?.cancel()
+        persistentCookieJar.clearHotelTvCookies()
+        preferencesHelper.clearCabinConfiguration()
         preferencesHelper.setStandaloneModeEnabled(true)
-        val unit = preferencesHelper.getConfiguredUnit()
+        val brandUnit = cl.elboomlicanray.tvlauncher.domain.model.UNLINKED_BRAND_UNIT
         consecutiveSyncFailures = 0
         wakeGraceUntilMs = System.currentTimeMillis() + 15_000L
         _uiState.update {
             it.copy(
-                configuredUnit = unit,
+                sessionMode = cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode.STANDALONE_PUBLIC,
+                configuredUnit = brandUnit,
+                currentCabinDetails = null,
                 isPairingScreenVisible = false,
                 isInitialSetupDialogOpen = false,
                 guestStay = cl.elboomlicanray.tvlauncher.domain.model.GuestStayInfo(
                     isOccupied = false,
-                    title = "Bienvenido a ${unit.name}",
-                    guestFirstName = "Estimado Huésped"
+                    screenState = ScreenStayState.STANDBY,
+                    title = "Alojamientos El Boom",
+                    guestFirstName = "Bienvenido"
                 ),
                 connectionStatus = ConnectionStatusInfo(
                     state = TvConnectionState.CONNECTED,
-                    unitId = unit.id,
-                    unitName = unit.name,
-                    message = "Modo Local · Sin vincular",
-                    detail = "Funcionando sin código de vinculación · Datos privados ocultos por seguridad",
+                    unitId = 0,
+                    unitName = brandUnit.name,
+                    message = "Modo Público · Sin vincular",
+                    detail = "Sin cabaña vinculada · Datos de reservas y aseo bloqueados por seguridad",
                     httpCode = 200,
                     lastVerifiedTimestamp = System.currentTimeMillis()
                 )
             )
         }
-        hydrateUiFromLocalSnapshots(unit)
+        hydrateUiFromLocalSnapshots(brandUnit, cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode.STANDALONE_PUBLIC)
         refreshHotelAndWeatherData()
     }
 
     /**
-     * Programa un reintento automático cada 2.5s en gracia de despertar o cada 5s en segundo plano.
-     * Nunca borra unitId, cookie ni snapshot durante fallos de conectividad.
+     * Programa un reintento automático únicamente si existe enlace físico de red.
+     * Si el router no tiene salida validada, espacia los reintentos a 20s para no frenar la app.
      */
     private fun scheduleReconnectRetry() {
+        val net = NetworkMonitor.readCurrentStatus(context)
+        if (!net.isConnected) return
         if (reconnectRetryJob?.isActive == true) return
-        val delayMs = if (System.currentTimeMillis() < wakeGraceUntilMs) 2_500L else 5_000L
+        val delayMs = when {
+            !net.hasValidatedInternet -> 20_000L
+            System.currentTimeMillis() < wakeGraceUntilMs -> 3_000L
+            else -> 8_000L
+        }
         reconnectRetryJob = viewModelScope.launch {
             delay(delayMs)
-            if (!_uiState.value.isPairingScreenVisible && canEnterLauncher()) {
+            if (!_uiState.value.isPairingScreenVisible && canEnterLauncher() && NetworkMonitor.readCurrentStatus(context).isConnected) {
                 refreshHotelAndWeatherData(periodic = false)
             }
         }
@@ -917,17 +1033,19 @@ class HomeViewModel @Inject constructor(
         reconnectRetryJob?.cancel()
         persistentCookieJar.clearHotelTvCookies()
         preferencesHelper.clearCabinConfiguration()
-        preferencesHelper.clearEncryptedStaySnapshot()
         preferencesHelper.setStandaloneModeEnabled(false)
-        val unit = preferencesHelper.getConfiguredUnit()
+        val brandUnit = cl.elboomlicanray.tvlauncher.domain.model.UNLINKED_BRAND_UNIT
         _uiState.update {
             it.copy(
+                sessionMode = cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode.UNPAIRED,
+                configuredUnit = brandUnit,
+                currentCabinDetails = null,
                 isPairingScreenVisible = true,
                 guestStay = cl.elboomlicanray.tvlauncher.domain.model.GuestStayInfo(),
                 connectionStatus = ConnectionStatusInfo(
                     state = TvConnectionState.AUTH_ERROR,
-                    unitId = unit.id,
-                    unitName = unit.name,
+                    unitId = 0,
+                    unitName = brandUnit.name,
                     message = "Sesión Revocada o No Autorizada",
                     detail = reason ?: "El televisor no tiene una sesión autorizada.",
                     httpCode = 401,
@@ -944,20 +1062,22 @@ class HomeViewModel @Inject constructor(
         reconnectRetryJob?.cancel()
         persistentCookieJar.clearHotelTvCookies()
         preferencesHelper.clearCabinConfiguration()
-        preferencesHelper.clearEncryptedStaySnapshot()
         preferencesHelper.setStandaloneModeEnabled(false)
-        val configuredUnit = preferencesHelper.getConfiguredUnit()
+        val brandUnit = cl.elboomlicanray.tvlauncher.domain.model.UNLINKED_BRAND_UNIT
         _uiState.update {
             it.copy(
+                sessionMode = cl.elboomlicanray.tvlauncher.domain.model.TvSessionMode.UNPAIRED,
+                configuredUnit = brandUnit,
+                currentCabinDetails = null,
                 isPairingScreenVisible = true,
                 isAdminDialogOpen = false,
                 guestStay = cl.elboomlicanray.tvlauncher.domain.model.GuestStayInfo(),
                 connectionStatus = ConnectionStatusInfo(
                     state = TvConnectionState.UNCONFIGURED,
-                    unitId = configuredUnit.id,
-                    unitName = configuredUnit.name,
+                    unitId = 0,
+                    unitName = brandUnit.name,
                     message = "Sin Vincular",
-                    detail = "Escanea el código QR o entra en modo local"
+                    detail = "Escanea el código QR o entra en modo público"
                 )
             )
         }
